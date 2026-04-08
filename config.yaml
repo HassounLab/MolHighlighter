@@ -1,0 +1,22 @@
+run_name: 'best_search_test'
+device: 'cuda:0'
+batch_size: 64
+num_workers: 10
+dropout: 0.3
+gnn_channels: [256, 256]
+mlp_dims: [256, 256]
+
+lr: 1.0e-5
+l2: 0.0
+max_epochs: 100
+patience: 10
+
+
+spec_tsv_path: 'data/msgym/MassSpecGym.tsv'
+mcs_pairs_path: 'data/msgym/splits/spec_tanimoto_high/mcs_pairs.pkl'
+spec_pairs_path: 'data/msgym/splits/spec_tanimoto_high/mol_pair_spec_list.pkl'
+split_path: 'data/msgym/splits/spec_tanimoto_high/splits.pkl'
+dreams_emb_path: 'results/pretrained_reps/dreams_emb.pkl'
+
+seed: 0
+checkpoint_path: 'results/gcn_dreams_dropout=0.3_gnn_channels=256_256_mlp_dims=256_256_lr=1e-05/best_model.pt'
