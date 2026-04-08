@@ -45,10 +45,13 @@ class MCSBatchRun:
         m1 = Chem.MolFromSmiles(smile1)
         m2 = Chem.MolFromSmiles(smile2)
 
+        Chem.Kekulize(m1, clearAromaticFlags=True)
+        Chem.Kekulize(m2, clearAromaticFlags=True)
+
         start_time = time.time()
         mcs_result = rdFMCS.FindMCS([m1, m2],
                                atomCompare=rdFMCS.AtomCompare.CompareElements,
-                               bondCompare=rdFMCS.BondCompare.CompareOrder,
+                               bondCompare=rdFMCS.BondCompare.CompareOrderExact,
                                matchValences=True,
                                ringMatchesRingOnly=True,
                                completeRingsOnly=True,

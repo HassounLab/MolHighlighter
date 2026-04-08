@@ -31,7 +31,7 @@ mcs_batch_run.run(test_pairs, timeout=60, num_workers=30)
 #mcs_batch_run.run(timeout=60, num_workers=30)
 """
 
-mcs_batch_run = MCSBatchRun('data/msgym/splits/spec_tanimoto_high/mcs_pairs.pkl')
+mcs_batch_run = MCSBatchRun('data/msgym/splits/spec_tanimoto_high/mcs_pairs_fixed.pkl')
 
 with open('data/msgym/splits/spec_tanimoto_high/smiles_pairs.pkl', 'rb') as f:
     all_pairs = pickle.load(f)
@@ -39,6 +39,7 @@ with open('data/msgym/splits/spec_tanimoto_high/smiles_pairs.pkl', 'rb') as f:
 mcs_batch_run.run(all_pairs, timeout=1, num_workers=30)
 mcs_batch_run.run(timeout=60, num_workers=30)
 mcs_batch_run.run(timeout=600, num_workers=5)
+
 
 
 
