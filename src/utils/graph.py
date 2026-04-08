@@ -1,7 +1,7 @@
 from rdkit import Chem
 
 
-def get_edge_substruct_match(mcs_pattern, mol, idx_atom=None):
+def get_edge_substruct_match(mcs_pattern, mol, idx_atom=None, check_bond_type=True):
     """
 
     Parameters:
@@ -12,6 +12,8 @@ def get_edge_substruct_match(mcs_pattern, mol, idx_atom=None):
         rdkit molecule to get edge substructure match on
     idx_atom : tuple <int> [N_atoms_substructure] or None
         specifies index of atoms in mol which are part of substructure order of atoms matches order in mcs_pattern object. Default : None will automatically calculate the atom_idx, but will only use the first atom alignment
+    check_bond_type : bool
+        checks the bond type of matching bonds to smarts exactly match the molecule bond type, removing mismatching bonds from match
 
 
     Returns:
@@ -31,7 +33,7 @@ def get_edge_substruct_match(mcs_pattern, mol, idx_atom=None):
         tar_atom_i, tar_atom_j = idx_atom[atom_i], idx_atom[atom_j]
 
         tar_bond = mol.GetBondBetweenAtoms(tar_atom_i, tar_atom_j)
-        if tar_bond.GetBondType() != bond.GetBondType():
+        if tar_bond.GetBondType() != bond.GetBondType() and check_bond_type:
             continue
 
         if (tar_atom_i, tar_atom_j) in bond_to_idx:
