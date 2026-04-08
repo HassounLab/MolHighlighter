@@ -17,7 +17,7 @@ class MCSModel(torch.nn.Module):
         delta_rep = ref_spec_rep - query_spec_rep
         dgl_graph = batch['ref_mol']
 
-        node_reps = self.mol_enc(dgl_graph, dgl_graph.ndata['h'], delta_rep)
+        node_reps = self.mol_enc(dgl_graph, dgl_graph.ndata['h'], graph_feat=delta_rep)
         node_liklihood = self.mlp_pred(node_reps)
 
         return node_liklihood

@@ -1,12 +1,13 @@
-run_name: 'best_search_test'
+run_name: 'remove_me'
 device: 'cuda:0'
 batch_size: 64
 num_workers: 10
-dropout: 0.3
-gnn_channels: [256, 256]
-mlp_dims: [256, 256]
+dropout: 0.15
+gnn_channels: [16, 16, 16, 16, 16]
+graph_proj_dim: 78 # float or null (graph rep in GCN is projected by linear layer into this)
+mlp_dims: [64, 64]
 
-lr: 1.0e-5
+lr: 1.0e-6
 l2: 0.0
 max_epochs: 100
 patience: 10
@@ -19,4 +20,4 @@ split_path: 'data/msgym/splits/spec_tanimoto_high/splits.pkl'
 dreams_emb_path: 'results/pretrained_reps/dreams_emb.pkl'
 
 seed: 0
-checkpoint_path: 'results/dreams_gcn_hparams/gcn_dreams_dropout=0.3_gnn_channels=256_256_mlp_dims=256_256_lr=1e-05/best_model.pt'
+checkpoint_path: null

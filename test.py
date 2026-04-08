@@ -6,6 +6,7 @@ import numpy as np
 import tqdm
 import torch
 import random
+import shutil
 
 import pandas as pd
 import pickle
@@ -33,6 +34,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
     
     parser.add_argument('--yaml_path', default='config.yaml')
+    parser.add_argument("-o", "--overwrite", action="store_true", help="Overwrite existing result folder if already present")
         
     args = parser.parse_args()
 
@@ -41,6 +43,10 @@ if __name__ == "__main__":
         params = yaml.safe_load(open(args.yaml_path, 'r'))
 
     result_path = str(os.path.join('results', params['run_name']))
+
+    if args.overwrite:
+        if os.path.isdir(result_path):
+            shutil.rmtree(result_path)
 
     os.mkdir(result_path)
     with open(os.path.join(result_path, 'params.yaml'), 'w') as f:
@@ -84,7 +90,7 @@ if __name__ == "__main__":
 
 
     spec_enc = DreaMSEmbeddings(params['dreams_emb_path'], params['device'])
-    mol_enc = GCNModel(node_dim=78, gnn_channels=params['gnn_channels'], dropout=params['dropout'], graph_dim=1024)
+    mol_enc = GCNModel(node_dim=78, gnn_channels=params['gnn_channels'], dropout=params['dropout'], graph_dim=1024, graph_proj_dim=params['graph_proj_dim'])
     mlp_pred = NodeMLPPredictor(node_emb_dim=params['gnn_channels'][-1], hidden_dims=params['mlp_dims'], dropout=params['dropout'])
 
     model = MCSModel(spec_enc, mol_enc, mlp_pred)
