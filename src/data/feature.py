@@ -1,3 +1,11 @@
+class GenericFeature:
+
+    def __init__(self, name):
+        pass
+
+    def store_data(self, datasets):
+        pass
+
 class SpectraFeature:
     def __init__(self, mz_features, intensity_features, formula_features, substructure_features, other_features):
         """
@@ -51,6 +59,8 @@ class AdductFeature:
 
         pass
 
+
+"""
 class MoleculeFeature:
     def __init__(self, node_features, edge_features, graph_features):
         pass
@@ -70,3 +80,4 @@ class GenericGraphFeature:
 class MCSFeature:
     def __init__(self, name):
         pass
+"""

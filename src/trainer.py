@@ -7,6 +7,9 @@ import pandas as pd
 
 from src.utils.aux import log
 
+import time
+from datetime import timedelta
+
 
 class Trainer:
     
@@ -14,8 +17,11 @@ class Trainer:
     VALID = 1
     TEST = 2
 
-    def __init__(self, model, lr, l2, max_epochs, patience, result_path, log_f, stderr, device):
+    def __init__(self, model, model_dict, loss_dict, lr, lr_flare, l2, max_epochs, patience, result_path, log_f, stderr, device):
         self.model = model.to(device)
+        self.model_dict = model_dict
+        for model_name in model_dict:
+            model_dict[model_name] = model_dict[model_name].to(device)
         self.device = device
         
         self.result_path = result_path
@@ -25,14 +31,27 @@ class Trainer:
         
         self.log_df = pd.DataFrame(columns=['epoch', 'train_loss', 'valid_loss'])
 
-        self.opt = torch.optim.Adam([{"params": self.model.parameters()}], lr=lr, weight_decay=l2)
+        model_params = list(self.model.parameters())
+        flare_params = []
+        for model_name in self.model_dict:
+            if model_name in ['flare_formula', 'flare_gcn']:
+                flare_params += list(self.model_dict[model_name].parameters())
+            else:
+                model_params += list(self.model_dict[model_name].parameters())
+
+        self.opt = torch.optim.Adam([{"params": model_params, 'lr': lr}, {"params": flare_params, 'lr': lr_flare}], weight_decay=l2)
 
         self.max_epochs = max_epochs
         self.patience = patience
 
-        self.loss = torch.nn.BCELoss(reduction='none')
+        #self.loss = torch.nn.BCELoss(reduction='none')
+        self.loss_dict = loss_dict
         
         self.epoch_losses = {'train_loss': [], 'valid_loss': []}
+        for key in loss_dict:
+            self.epoch_losses[f'train_{key}'] = []
+            self.epoch_losses[f'valid_{key}'] = []
+
         self.epoch_batch_sizes_train = []
         self.epoch_batch_sizes_valid = []
         self.epoch_batch_sizes_test = []
@@ -55,23 +74,14 @@ class Trainer:
             else:
                 raise Exception(f'Unexpected prefix invalid {prefix}')
 
+
             res[key] = np.sum(np.array(batch_sizes) * np.array(self.epoch_losses[key]))/np.sum(batch_sizes)
 
         return res
 
 
     def step(self, batch, split):
-        batch['ref_mol'] = batch['ref_mol'].to(self.device)
-
-        pred = self.model(batch).flatten()
-        labels = batch['ref_mol'].ndata['label'].flatten()
-
-
-        bce_loss = self.loss(pred, labels)
-        num_nodes_per_mol = batch['ref_mol'].batch_num_nodes()
-        bce_loss = (1/num_nodes_per_mol.repeat_interleave(num_nodes_per_mol)) * bce_loss
-        bce_loss = torch.sum(bce_loss)
-        bce_loss = bce_loss/len(num_nodes_per_mol)
+        batch.set_device(self.device)
 
         if split == Trainer.TRAIN:
             prefix = 'train_'
@@ -85,11 +95,24 @@ class Trainer:
         else:
             raise Exception(f'invalid split value: {split}')
 
-        self.epoch_losses[f'{prefix}loss'].append(bce_loss.item())
+        pred = self.model(batch).flatten()
+        labels = batch.ref_mol_batch.dgl_batch.ndata['label'].flatten()
+
+        total_loss = 0
+
+        for loss_name in self.loss_dict:
+            curr_loss_value, curr_loss = self.loss_dict[loss_name](batch.ref_mol_batch, pred, labels) 
+            self.epoch_losses[f'{prefix}{loss_name}'].append(curr_loss_value.item())
+
+            total_loss += curr_loss
+
+        num_nodes_per_mol = batch.ref_mol_batch.dgl_batch.batch_num_nodes()
+
+        self.epoch_losses[f'{prefix}loss'].append(total_loss.item())
         batch_size_list.append(len(num_nodes_per_mol))
 
         if split == Trainer.TRAIN:
-            bce_loss.backward()
+            total_loss.backward()
             self.opt.step()
             self.opt.zero_grad()
 
@@ -105,12 +128,18 @@ class Trainer:
         best_valid_epoch = None
 
         for epoch in range(self.max_epochs):
+            start_time = time.time()
+
             self.model.train()
+            for model_name in self.model_dict:
+                self.model_dict[model_name].train()
 
             for batch_idx, train_batch in self.build_iter(self.train_loader):
                 self.step(train_batch, Trainer.TRAIN)
 
             self.model.eval()
+            for model_name in self.model_dict:
+                self.model_dict[model_name].eval()
             
             for batch_idx, valid_batch in self.build_iter(self.valid_loader):
                 self.step(valid_batch, Trainer.VALID)
@@ -121,8 +150,11 @@ class Trainer:
 
             self.log_df.to_csv(os.path.join(self.result_path, 'logs.csv'))
 
-            log_str = "epoch = %d; "%epoch
+            time_duration = time.time() - start_time
+
+            log_str = "epoch = %d (%s); "%(epoch, str(timedelta(seconds=int(time_duration))))
             for key in epoch_losses:
+                print(key, epoch_losses[key])
                 log_str += "%s = %.3f; "%(key, epoch_losses[key])
 
             log(self.log_f, log_str)
@@ -149,10 +181,16 @@ class Trainer:
             
     def save_model(self):
         file_path = os.path.join(self.result_path, 'best_model.pt')
-        torch.save(self.model.state_dict(), file_path)
+        model_params = {'model': self.model.state_dict()}
+        for model_name in self.model.model_dict:
+            model_params[model_name] = self.model.model_dict[model_name].state_dict()
+        torch.save(model_params, file_path)
 
     def load_model(self, result_path):
-        self.model.load_state_dict(torch.load(result_path))
+        model_params = torch.load(result_path)
+        self.model.load_state_dict(model_params['model'])
+        for model_name in self.model.model_dict:
+            self.model.model_dict[model_name].load_state_dict(model_params[model_name])
 
     def run_infer(self, split):
         log(self.log_f, 'starting inference:')
@@ -172,8 +210,11 @@ class Trainer:
             raise Exception(f'invalid split value: {split}')
 
 
-        self.log_df = pd.DataFrame(columns=['epoch', f'{prefix}loss'])
-        self.epoch_losses = {f'{prefix}loss': []}
+        loss_names = [f'{prefix}loss'] + [f'{prefix}{loss_name}' for loss_name in self.loss_dict]
+
+        self.log_df = pd.DataFrame(columns=['epoch'] + loss_names)
+        
+        self.epoch_losses = {loss_name: [] for loss_name in loss_names}
         self.epoch_batch_sizes_train = []
         self.epoch_batch_sizes_valid = []
         self.epoch_batch_sizes_test = []
@@ -181,12 +222,15 @@ class Trainer:
         save_preds = {}
 
         self.model.eval()
+        for model_name in self.model_dict:
+            self.model_dict[model_name].eval()
+
         for batch_idx, batch in self.build_iter(loader):
             preds = self.step(batch, split)
-            num_nodes_per_mol = batch['ref_mol'].batch_num_nodes().cpu().numpy()
+            num_nodes_per_mol = batch.ref_mol_batch.dgl_batch.batch_num_nodes().cpu().numpy()
 
             start_i = 0
-            for curr_ref_smile, curr_ref_spec_id, curr_query_spec_id, curr_num_nodes in zip(batch['ref_smiles'], batch['ref_spec_ids'], batch['query_spec_ids'], num_nodes_per_mol):
+            for curr_ref_smile, curr_ref_spec_id, curr_query_spec_id, curr_num_nodes in zip(batch.ref_mol_batch.smiles, batch.ref_spec_batch.spec_id, batch.query_spec_batch.spec_id, num_nodes_per_mol):
                 end_i = start_i + curr_num_nodes
                 save_preds[(curr_ref_smile, curr_ref_spec_id, curr_query_spec_id)] = preds.cpu().detach().numpy()[start_i:end_i]
                 start_i = end_i

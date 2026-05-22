@@ -6,6 +6,7 @@ from rdkit.Chem import rdFMCS
 import tqdm
 import queue
 import pickle
+import numpy as np
 
 class MCSBatchRun:
     """
@@ -51,7 +52,7 @@ class MCSBatchRun:
         start_time = time.time()
         mcs_result = rdFMCS.FindMCS([m1, m2],
                                atomCompare=rdFMCS.AtomCompare.CompareElements,
-                               bondCompare=rdFMCS.BondCompare.CompareOrderExact,
+                               bondCompare=rdFMCS.BondCompare.CompareOrder,
                                matchValences=True,
                                ringMatchesRingOnly=True,
                                completeRingsOnly=True,
@@ -107,7 +108,9 @@ class MCSBatchRun:
 
         num_tasks = 0
         for smile1, smile2 in curr_run_dict:
-            if curr_run_dict[(smile1, smile2)][0] is None:
+            old_time = curr_run_dict[(smile1, smile2)][1]
+            old_time_matches_timeout = np.isclose(old_time, timeout) or old_time > timeout
+            if curr_run_dict[(smile1, smile2)][0] is None and not old_time_matches_timeout:
                 self.task_queue.put((smile1, smile2))
                 num_tasks += 1
 

@@ -31,15 +31,33 @@ mcs_batch_run.run(test_pairs, timeout=60, num_workers=30)
 #mcs_batch_run.run(timeout=60, num_workers=30)
 """
 
-mcs_batch_run = MCSBatchRun('data/msgym/splits/spec_tanimoto_high/mcs_pairs_fixed.pkl')
+"""
+mcs_batch_run = MCSBatchRun('data/modifinder/mcs_pairs.pkl')
 
-with open('data/msgym/splits/spec_tanimoto_high/smiles_pairs.pkl', 'rb') as f:
+with open('data/modifinder/smiles_pairs.pkl', 'rb') as f:
     all_pairs = pickle.load(f)
 
-mcs_batch_run.run(all_pairs, timeout=1, num_workers=30)
-mcs_batch_run.run(timeout=60, num_workers=30)
+#mcs_batch_run.run(all_pairs, timeout=1, num_workers=30)
+#mcs_batch_run.run(timeout=60, num_workers=30)
 mcs_batch_run.run(timeout=600, num_workers=5)
+"""
 
+#mcs_batch_run = MCSBatchRun('data/msgym/splits/spec_tanimoto_high_test_test/mcs_pairs.pkl')
+#mcs_batch_run.run(timeout=600, num_workers=5)
 
+#mcs_batch_run = MCSBatchRun('data/msgym/splits/spec_tanimoto_high_shuffle_pairs/mcs_pairs.pkl')
+#mcs_batch_run.run(timeout=600, num_workers=5)
 
+#mcs_batch_run = MCSBatchRun('data/msgym/splits/spec_tanimoto_high_shuffle_pairs_rand/mcs_pairs.pkl')
+#mcs_batch_run.run(timeout=600, num_workers=5)
 
+#with open('data/ms2deepscore/smiles_pairs.pkl', 'rb') as f:
+#    all_pairs = pickle.load(f)
+
+mcs_batch_run = MCSBatchRun('data/ms2deepscore/splits/ms2deepscore_sampling/mcs_pairs2.pkl')
+#mcs_batch_run.run(all_pairs, timeout=1, num_workers=30)
+#mcs_batch_run.run(timeout=10, num_workers=30)
+#mcs_batch_run.run(timeout=1, num_workers=30)
+#mcs_batch_run.run(timeout=10, num_workers=30)
+#mcs_batch_run.run(timeout=60, num_workers=30)
+mcs_batch_run.run(timeout=600, num_workers=5)

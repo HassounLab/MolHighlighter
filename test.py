@@ -16,12 +16,12 @@ import argparse
 from torch.utils.data import DataLoader
 
 from src.data.dataset import MCSDataset
+from src.data.data_module import MCSDatasetModule
 from src.data.collate import CollateMCS
 
-from src.model.mcs_pipeline import MCSModel
-from src.model.mol_encoder import GCNModel
-from src.model.spec_encoder import DreaMSEmbeddings
-from src.model.mcs_predictor import NodeMLPPredictor
+from src.utils.model_loader import ModelLoader
+
+from src.utils.loss import NodeLevelBCELoss
 
 from src.trainer import Trainer
 
@@ -62,43 +62,33 @@ if __name__ == "__main__":
     random.seed(params['seed'])
     np.random.seed(params['seed'])
     torch.manual_seed(params['seed'])
+    torch.cuda.manual_seed(params['seed'])
     torch.cuda.manual_seed_all(params['seed'])
+    torch.backends.cudnn.deterministic = True
+    torch.backends.cudnn.benchmark = False
 
-    
-    df = pd.read_csv(params['spec_tsv_path'], sep='\t')
-    with open(params['mcs_pairs_path'], 'rb') as f:
-        mcs_pairs = pickle.load(f)
+    mcs_data_module = MCSDatasetModule(f_log, batch_size=params['batch_size'], num_workers=params['num_workers'],
+                                       mcs_pairs_path=params['mcs_pairs_path'], spec_pairs_path=params['spec_pairs_path'], split_path=params['split_path'], split_type=params['data_split_type'], spec_df_path=params['spec_tsv_path'], subformula_path=params['subformula_path'], dataset_name=params['dataset_name'])
 
-    with open(params['spec_pairs_path'], 'rb') as f:
-        smile_pair_spec_list = pickle.load(f)
 
-    with open(params['split_path'], 'rb') as f:
-        splits = pickle.load(f)
-
-    test_smiles = set(splits['test'])
-
-    test_split_mcs = {(smile1, smile2):mcs_pairs[(smile1, smile2)]  for smile1, smile2 in mcs_pairs if smile2 in test_smiles }
-    test_data = MCSDataset(df, test_split_mcs, smile_pair_spec_list, pair_both_directions=False)
-
-    collate_fn = CollateMCS(params['device'])
-
-    test_loader = DataLoader(test_data, batch_size=params['batch_size'], shuffle=False, num_workers=params['num_workers'], drop_last=False, collate_fn=collate_fn)
-
+    mcs_data_module.calc_normalization_stats()
+    mcs_data_module.create_datasets(build_test=True)
+        
+    test_loader = mcs_data_module.get_test_loader(None)
 
     log(f_log, 'Finished dataset construction')
-    log(f_log, f'test data size: {len(test_data)}')
 
-
-    spec_enc = DreaMSEmbeddings(params['dreams_emb_path'], params['device'])
-    mol_enc = GCNModel(node_dim=78, gnn_channels=params['gnn_channels'], dropout=params['dropout'], graph_dim=1024, graph_proj_dim=params['graph_proj_dim'])
-    mlp_pred = NodeMLPPredictor(node_emb_dim=params['gnn_channels'][-1], hidden_dims=params['mlp_dims'], dropout=params['dropout'])
-
-    model = MCSModel(spec_enc, mol_enc, mlp_pred)
-
+    model_loader = ModelLoader(params)
+    model = model_loader.get_model(params['model_type'], params['spec_model_type'], params['mol_model_type'])
+    
     log(f_log, 'finished model construction')
 
+    loss_dict = {
+        'bce_loss': NodeLevelBCELoss(loss_weight=1.0)
+        #'rank_loss': RankingLoss(loss_weight=1.0, device=params['device'])
+    }
 
-    trainer = Trainer(model, lr=params['lr'], l2=params['l2'], max_epochs=params['max_epochs'], patience=params['patience'], result_path=result_path, log_f=f_log, stderr=old_stderr, device=params['device'])
+    trainer = Trainer(model, model_loader.model_dict, loss_dict, lr=params['lr'], lr_flare=params['lr_flare'], l2=params['l2'], max_epochs=params['max_epochs'], patience=params['patience'], result_path=result_path, log_f=f_log, stderr=old_stderr, device=params['device'])
     trainer.setup_data(test_loader=test_loader)
     trainer.load_model(params['checkpoint_path'])
     
