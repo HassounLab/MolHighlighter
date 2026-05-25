@@ -6,31 +6,23 @@ import re
 
 import glob
 
-with open('config.yaml') as f:
+with open('ms2deepscore_config.yaml') as f:
     ori_params = yaml.load(f, Loader=yaml.FullLoader)
 
 config_array = {
-    
-    'dropout': [0.05, 0.15, 0.3],
-    'gnn_channels': [
-        [64, 64],
-        [64, 64, 64],
-        [128, 128],
-        [128, 128, 128],
-        [256, 256],
-        [256, 256, 256],
-    ],
-    'mlp_dims': [ 
-        [32, 32],
-        [32, 32, 32],
-        [64, 64],
-        [64, 64, 64],
-        [128, 128],
-        [128, 128, 128],
-        [256, 256],
-        [256, 256, 256],
-    ],
-    'lr': [1.0e-3, 1.0e-4, 1.0e-5]
+    'dropout': [0.05, 0.1, 0.15, 0.2, 0.25, 0.3],
+    'gnn_channels': [[dim]*n_layer for n_layer in [1,2,3,4,5] for dim in [32, 64, 128, 256, 512, 1024]],
+    #'graph_proj_dim': [16, 32, 64, 128, 256, 512, 1024],
+    'graph_proj_node_dim': [16, 32, 64, 128, 256, 512, 1024],
+    'lr': [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6],
+    'lr_flare': [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6],
+    'mlp_dims': [[dim]*n_layer for n_layer in [1,2,3,4,5] for dim in [32, 64, 128, 256, 512, 1024]],
+    'l2': [1.0e-3, 1.0e-4, 1.0e-5, 0.0],
+    'spec_form_dims': [[dim]*n_layer for n_layer in [1,2,3,4,5] for dim in [32, 64, 128, 256, 512, 1024]],
+    'spec_transformer_nlayers': [1,2,3],
+    'spec_dmodel': [32, 64, 128, 256, 512, 1024],
+    'spec_nhead': [1, 2, 4, 8],
+    'spec_transformer_ff': [64, 128, 256, 512, 1024, 2048]
 }
 
 num_tests = 24
@@ -43,8 +35,11 @@ total_possible = np.prod([len(config_array[key]) for key in keys])
 
 print('max available:', total_possible)
 
-
-sample_idx = np.random.choice(total_possible, num_tests, replace=False)
+np.random.seed(0)
+#sample_idx = np.random.choice(total_possible, num_tests, replace=False)
+sample_idx = np.random.choice(total_possible, num_tests, replace=True)
+sample_idx = np.unique(sample_idx)
+print(len(sample_idx))
 all_configs = []
 
 
@@ -61,8 +56,8 @@ for curr_idx in sample_idx:
     all_configs.append(curr_config)
 
 config_folders = ['config0', 'config1', 'config2', 'config3']
-gpus = ['cuda:0', 'cuda:0', 'cuda:1', 'cuda:1']
-prefix = "gcn_dreams"
+gpus = ['cuda:1', 'cuda:2', 'cuda:3', 'cuda:4']
+prefix = "ms2deepscore_transformer_finetune"
 
 assert len(config_folders) == len(gpus)
 
@@ -87,6 +82,9 @@ for i in range(num_folders):
                 param_name += "_%s=%s"%(key, str(value))
 
         #param_name = '"%s"'%param_name
+
+        if len(param_name) > 200:
+            param_name = param_name[:200]+"..."
 
         curr_param = copy.deepcopy(ori_params)
         curr_param['run_name'] = param_name

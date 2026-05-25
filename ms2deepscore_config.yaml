@@ -1,0 +1,80 @@
+run_name:  'ms2deepscrore_transformer_final_freeze_test' 
+device: 'cuda:4'
+batch_size: 64
+num_workers: 10
+dropout: 0.1
+
+model_type: 'flare_aggregate'   # {'mcs', 'flare_aggregate', 'flare_score_attention', 'peak_deconvolve'}
+spec_model_type: 'transformer_formula' # {'freeze_dreams', 'dreams_formula', 'transformer_formula', 'flare_formula'}
+mol_model_type: 'gcn'  # {'gcn', 'flare_gcn'}
+
+finetune_flare: True
+
+# DreaMS
+dreams_form_dims: [64, 64, 64]
+
+# Spectra Transformer
+use_spec_cross_attn: True
+spec_form_dims: [256, 256]
+spec_transformer_nlayers: 1
+spec_dmodel: 256
+spec_nhead: 4
+spec_transformer_ff: 2048
+
+# Molecule Encoder
+gnn_channels: [64, 64, 64, 64, 64]
+graph_proj_dim: 256 # float or null (graph rep in GCN is projected by linear layer into this)
+graph_proj_node_dim: 256 # for flare aggreate when we need to project the new features into a lower dimension to add onto each node
+
+# Graph Transformer
+#graph_transformer_n_layers: 3
+#graph_transformer_n_heads: 4
+#graph_transformer_node_dim: 64
+#graph_transformer_edge_dim: 64
+#graph_transformer_graph_dim: 64
+#graph_transformer_node_ff_dim: 128
+#graph_transformer_edge_ff_dim: 128
+#graph_transformer_graph_ff_dim: 128
+#graph_transformer_node_proj_dim: 64
+#graph_transformer_edge_proj_dim: 64
+#graph_transformer_graph_proj_dim: 64
+
+# Peak Mol Encoder
+peak_mol_score_dim : 78
+use_peak_mol_score_enc: False
+
+# Prediction head
+mlp_dims: [32, 32, 32, 32, 32]
+
+# Optimizer parameterse
+lr: 0.0001
+lr_flare: 1.0e-3
+l2: 1.0e-5
+max_epochs: 100
+patience: 10
+
+# Preprocessing parameters
+precursor_intensity: 1.1
+add_precursor_peak: True
+num_samples_train: 500_000
+num_samples_valid: 50_000
+
+dataset_name: 'ms2deepscore' # 'msgym', 'ms2deepscore'
+
+spec_tsv_path: 'data/ms2deepscore/data.tsv'
+mcs_pairs_path: 'data/ms2deepscore/splits/ms2deepscore_sampling_old/mcs_pairs2.pkl'
+spec_pairs_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/mol_pair_spec_list.pkl'
+split_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/splits.pkl'
+subformula_path: 'data/ms2deepscore/subformulae_default'
+
+
+
+dreams_emb_path: 'results/pretrained_reps/ms2deepscore_dreams_emb.pkl'
+dreams_ckpt_path: 'results/pretrained_reps/dreams.ckpt'
+flare_pair_scores: 'results/pretrained_reps/ms2deepscore_peak_atom_scores.pkl' # peak to atom
+flare_ckpt_path: 'results/pretrained_reps/flare_ms2deepscore.ckpt'  
+
+data_split_type: "split_split" # 'train_eval', 'split_split', 'rand_pairs'
+
+seed: 0
+checkpoint_path: null # "results/ms2deepscrore_transformer_final_freeze/best_model.pt"

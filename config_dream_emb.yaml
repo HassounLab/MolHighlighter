@@ -1,0 +1,55 @@
+run_name: 'dreams_gcn_shuffle_pairs_test' 
+device: 'cuda:5'
+batch_size: 64
+num_workers: 10
+dropout: 0.3
+mlp_dims: [256, 256]
+
+# DreaMS
+dreams_form_dims: [64, 64, 64]
+
+# Spectra Transformer
+spec_form_dims: [64, 64, 64]
+spec_transformer_nlayers: 2
+spec_dmodel: 64
+spec_nhead: 2
+spec_transformer_ff: 128
+
+gnn_channels: [256, 256]
+graph_proj_dim: 100 # float or null (graph rep in GCN is projected by linear layer into this)
+graph_proj_node_dim: 100
+
+#graph_transformer_n_layers: 3
+#graph_transformer_n_heads: 4
+#graph_transformer_node_dim: 64
+#graph_transformer_edge_dim: 64
+#graph_transformer_graph_dim: 64
+#graph_transformer_node_ff_dim: 128
+#graph_transformer_edge_ff_dim: 128
+#graph_transformer_graph_ff_dim: 128
+#graph_transformer_node_proj_dim: 64
+#graph_transformer_edge_proj_dim: 64
+#graph_transformer_graph_proj_dim: 64
+
+lr: 1.0e-5 #1.0e-6
+l2: 0.0
+max_epochs: 100
+patience: 10
+
+precursor_intensity: 1.1
+add_precursor_peak: True
+
+spec_tsv_path: 'data/msgym/MassSpecGym.tsv'
+mcs_pairs_path: 'data/msgym/splits/spec_tanimoto_high_shuffle_pairs/mcs_pairs.pkl'
+spec_pairs_path: 'data/msgym/splits/spec_tanimoto_high_shuffle_pairs/mol_pair_spec_list.pkl'
+split_path: 'data/msgym/splits/spec_tanimoto_high_shuffle_pairs/splits.pkl'
+subformula_path: 'data/msgym/subformulae_default'
+
+dreams_emb_path: 'results/pretrained_reps/dreams_emb.pkl'
+dreams_ckpt_path: 'results/pretrained_reps/dreams.ckpt'
+flare_pair_scores: 'data/msgym/splits/spec_tanimoto_high_shuffle_pairs/peak_atom_scores.pkl' # peak to atom
+
+data_split_type: "rand_pairs" # 'train_eval', 'split_split', 'rand_pairs'
+
+seed: 0
+checkpoint_path: 'results/dreams_gcn_shuffle_pairs/best_model.pt'
