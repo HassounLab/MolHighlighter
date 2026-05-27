@@ -58,13 +58,16 @@ def main(params, args=None):
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
+    norm_config = yaml.safe_load(open(params['flare_norm_config_path'], 'r'))
+    
+
     if params['model_type'] == 'mcs_mol':
         mcs_data_module = MCSMolDatasetModule(f_log, batch_size=params['batch_size'], num_workers=params['num_workers'],
-                                           mcs_pairs_path=params['mcs_pairs_path'], split_path=params['split_path'], split_type=params['data_split_type'], spec_df_path=params['spec_tsv_path'], dataset_name=params['dataset_name'])
+                                           mcs_pairs_path=params['mcs_pairs_path'], split_path=params['split_path'], split_type=params['data_split_type'], spec_df_path=params['spec_tsv_path'], norm_config=norm_config) #dataset_name=params['dataset_name'])
 
     else:
         mcs_data_module = MCSDatasetModule(f_log, batch_size=params['batch_size'], num_workers=params['num_workers'],
-                                           mcs_pairs_path=params['mcs_pairs_path'], spec_pairs_path=params['spec_pairs_path'], split_path=params['split_path'], split_type=params['data_split_type'], spec_df_path=params['spec_tsv_path'], subformula_path=params['subformula_path'], dataset_name=params['dataset_name'])
+                                           mcs_pairs_path=params['mcs_pairs_path'], spec_pairs_path=params['spec_pairs_path'], split_path=params['split_path'], split_type=params['data_split_type'], spec_df_path=params['spec_tsv_path'], subformula_path=params['subformula_path'], norm_config=norm_config) # dataset_name=params['dataset_name'])
 
 
     mcs_data_module.calc_normalization_stats()

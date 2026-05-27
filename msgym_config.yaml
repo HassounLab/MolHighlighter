@@ -1,0 +1,80 @@
+run_name:  'remove_me' 
+device: 'cuda:0'
+batch_size: 64
+num_workers: 10
+dropout: 0.25
+
+model_type: 'flare_aggregate'   # {'mcs', 'flare_aggregate', 'flare_score_attention', 'peak_deconvolve', 'mcs_mol'}
+spec_model_type: 'transformer_formula' # {'freeze_dreams', 'dreams_formula', 'transformer_formula', 'flare_formula'}
+mol_model_type: 'gcn'  # {'gcn', 'flare_gcn'}
+
+finetune_flare: False
+
+# DreaMS
+dreams_form_dims: [64, 64, 64]
+
+# Spectra Transformer
+use_spec_cross_attn: True
+spec_form_dims: [128, 128, 128]
+spec_transformer_nlayers: 1
+spec_dmodel: 128
+spec_nhead: 2
+spec_transformer_ff: 2048
+
+# Molecule Encoder
+use_mol_cross_attn: False
+gnn_channels: [32, 32, 32, 32, 32]
+graph_proj_dim: 64 # float or null (graph rep in GCN is projected by linear layer into this)
+graph_proj_node_dim: 64 # 16 # for flare aggreate when we need to project the new features into a lower dimension to add onto each node
+
+# Graph Transformer
+#graph_transformer_n_layers: 3
+#graph_transformer_n_heads: 4
+#graph_transformer_node_dim: 64
+#graph_transformer_edge_dim: 64
+#graph_transformer_graph_dim: 64
+#graph_transformer_node_ff_dim: 128
+#graph_transformer_edge_ff_dim: 128
+#graph_transformer_graph_ff_dim: 128
+#graph_transformer_node_proj_dim: 64
+#graph_transformer_edge_proj_dim: 64
+#graph_transformer_graph_proj_dim: 64
+
+# Peak Mol Encoder
+peak_mol_score_dim : 78
+use_peak_mol_score_enc: True
+
+# Prediction head
+mlp_dims: [32, 32]
+
+# Optimizer parameterse
+lr: 1.0e-2
+lr_flare: 1.0e-8
+l2: 1.0e-5
+max_epochs: 100
+patience: 10
+
+# Preprocessing parameters
+precursor_intensity: 1.1
+add_precursor_peak: True
+num_samples_train: null
+num_samples_valid: null
+
+dataset_name: 'msgym' # 'msgym', 'ms2deepscore'
+
+spec_tsv_path: 'data/msgym/MassSpecGym.tsv'
+mcs_pairs_path: 'data/msgym/splits/spec_tanimoto_high_shuffle_pairs_no_inchi_self_loop/mcs_pairs.pkl'
+spec_pairs_path: 'data/msgym/splits/spec_tanimoto_high_shuffle_pairs_no_inchi_self_loop/mol_pair_spec_list.pkl'
+split_path: 'data/msgym/splits/spec_tanimoto_high_shuffle_pairs_no_inchi_self_loop/splits.pkl'
+subformula_path: 'data/msgym/subformulae_default'
+flare_norm_config_path: 'data/ms2deepscore/norm_config.yaml'
+
+dreams_emb_path: 'results/pretrained_reps/dreams_emb.pkl'
+dreams_ckpt_path: 'results/pretrained_reps/dreams.ckpt'
+flare_pair_scores: 'data/msgym/splits/spec_tanimoto_high_shuffle_pairs_no_inchi_self_loop/peak_atom_scores.pkl' # peak to atom
+flare_ckpt_path: 'results/pretrained_reps/random_shuffle_no_inchi_self_loop.ckpt' #  'results/pretrained_reps/random_shuffle_flare.ckpt' 
+
+data_split_type: "rand_pairs" # 'train_eval', 'split_split', 'rand_pairs'
+
+seed: 0
+checkpoint_path: null 

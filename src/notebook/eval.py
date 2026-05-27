@@ -28,7 +28,7 @@ class Evaluation:
         idx_list = [list(e) for e in mol.GetSubstructMatches(smarts)]
         return idx_list
 
-    def run_eval_multiprocess(self, num_workers, eval_fn, path_pred=None, pred_dict=None, pred_pos=True, init_fn=None, pair_init_fn=None, skip_all_true=True):
+    def run_eval_multiprocess(self, num_workers, eval_fn, path_pred=None, pred_dict=None, pred_pos=True, init_fn=None, pair_init_fn=None, skip_all_true=True, **kwargs):
         with open(self.path_mcs_pairs, 'rb') as f:
             mcs_pairs = pickle.load(f)
         with open(self.path_mol_pair_spec_list, 'rb') as f:
@@ -45,8 +45,11 @@ class Evaluation:
                 spec_to_smile[spec1] = smile1
                 spec_to_smile[spec2] = smile2
 
+
+        extra_param = kwargs
+
         if init_fn is not None:
-            extra_param = init_fn(mcs_pairs, mol_pair_spec_list, pred_dict)
+            extra_param = extra_param |  init_fn(mcs_pairs, mol_pair_spec_list, pred_dict, **kwargs)
         else:
             extra_param = {}
 
@@ -950,6 +953,79 @@ class Evaluation:
 
         return frags
 
+    def successive_add_atoms_ties(self, mol, e_mol, frag_idx, atom_idx, frontier):
+        """
+        """
+        successive_frags = []
+
+        while True:
+            if len(atom_idx) == 0:
+                break
+            while len(atom_idx & frontier) == 0:
+                # add next atom onto the frontier
+                if len(atom_idx) == 0:
+                    break
+
+                neighbor_idx = list(atom_idx)[0]
+                neighbor_atom = mol.GetAtomWithIdx(neighbor_idx)
+                new_atom = Chem.Atom(neighbor_atom.GetSymbol())
+                new_atom.SetIntProp('idx', neighbor_idx)
+                e_mol.AddAtom(new_atom)
+                new_idx = e_mol.AddAtom(new_atom)
+                new_atom = e_mol.GetAtomWithIdx(new_idx) 
+                neighbor_atom.SetIntProp('new_idx', new_atom.GetIdx())
+
+                
+                frag_idx = frag_idx | set([neighbor_idx])
+                frontier = frontier | set([n_atom.GetIntProp('idx') for n_atom in mol.GetAtomWithIdx(neighbor_idx).GetNeighbors()])
+                frontier = frontier - frag_idx
+                atom_idx = atom_idx - set([neighbor_idx])
+
+
+                new_mol = e_mol.GetMol()
+                frags = Chem.GetMolFrags(new_mol, asMols=False)
+                frags = [tuple( int(new_mol.GetAtomWithIdx(i).GetIntProp('idx')) for i in frag  ) for frag in frags]
+                successive_frags.append(frags)
+
+            if len(atom_idx) == 0:
+                break
+
+            neighbor_left = (atom_idx & frontier)
+            for neighbor_idx in neighbor_left:
+                neighbor_atom = mol.GetAtomWithIdx(neighbor_idx)
+                new_atom = Chem.Atom(neighbor_atom.GetSymbol())
+                new_atom.SetIntProp('idx', neighbor_idx)
+                new_idx = e_mol.AddAtom(new_atom)
+                new_atom = e_mol.GetAtomWithIdx(new_idx) 
+
+                neighbor_atom.SetIntProp('new_idx', new_atom.GetIdx())
+                for bond in neighbor_atom.GetBonds():
+                    atom_i = bond.GetBeginAtomIdx()
+                    atom_j = bond.GetEndAtomIdx()
+
+                    if atom_i == neighbor_atom.GetIdx():
+                        other_idx = atom_j
+                    else:
+                        other_idx = atom_i
+                    if mol.GetAtomWithIdx(other_idx).GetIntProp('idx') not in frag_idx:
+                        continue
+
+
+                    other_idx = mol.GetAtomWithIdx(other_idx).GetIntProp('new_idx')
+                    e_mol.AddBond(new_atom.GetIdx(), other_idx, bond.GetBondType() )
+            
+                frag_idx = frag_idx | set([neighbor_idx])
+                frontier = frontier | set([n_atom.GetIntProp('idx') for n_atom in mol.GetAtomWithIdx(neighbor_idx).GetNeighbors()])
+                frontier = frontier - frag_idx
+                atom_idx = atom_idx - set([neighbor_idx])
+
+                new_mol = e_mol.GetMol()
+                frags = Chem.GetMolFrags(new_mol, asMols=False)
+                frags = [tuple( int(new_mol.GetAtomWithIdx(i).GetIntProp('idx')) for i in frag  ) for frag in frags]
+                successive_frags.append(frags)
+
+        return e_mol, frag_idx, frontier, successive_frags
+
     def fragments_after_successive_atom_removal(self, mol, atom_idx_order):
         # given a molecule and order list of atom indicies, get all connected components after each successive atom removal
 
@@ -1270,7 +1346,7 @@ class Evaluation:
 
         return metric_results
 
-    def _metric_largest_conn_component_by_k_init(self, mcs_pairs, mol_pair_spec_list, pred_dict):
+    def _metric_largest_conn_component_by_k_init(self, mcs_pairs, mol_pair_spec_list, pred_dict, **kwargs):
         all_smiles = set([smile for smile_pair in mol_pair_spec_list for smile in smile_pair ])
         mol_sizes = [Chem.MolFromSmiles(smile).GetNumAtoms() for smile in all_smiles]
         max_k = int(np.max(mol_sizes))
@@ -1280,25 +1356,50 @@ class Evaluation:
 
         return {'max_k': max_k}
         
-    def _metric_largest_conn_component_by_k_pair_init_fn(self, smile1, smile2, spec1, spec2, idx_list, curr_pred, max_k, **kwargs):
+    def _metric_largest_conn_component_by_k_pair_init_fn(self, smile1, smile2, spec1, spec2, idx_list, curr_pred, max_k, use_LCC=True, **kwargs):
         
         mol = Chem.MolFromSmiles(smile1)
         curr_k = mol.GetNumAtoms()
         curr_mcs_size = len(idx_list[0]) if len(idx_list) > 0 else 0
 
-        successive_frag_list = self.fragments_after_successive_atom_removal(mol, np.argsort(curr_pred)[:-1]) 
-        successive_frag_list = successive_frag_list[::-1]
+        #successive_frag_list = self.fragments_after_successive_atom_removal(mol, np.argsort(curr_pred)[:-1]) 
+        #successive_frag_list = successive_frag_list[::-1]
+
+        #sort_idx = np.argsort(curr_pred)[:-1]
+        #scores = curr_pred[sort_idx]
+
+        if use_LCC:
+
+            successive_frag_list = []
+            e_mol = Chem.RWMol()
+            frag_idx = set([])
+            frontier = set([])
+
+            mol = Chem.Mol(mol)
+            for atom in mol.GetAtoms():
+                atom.SetIntProp('idx', atom.GetIdx())
+
+            for curr_value in np.sort(np.unique(curr_pred))[::-1]:
+                curr_idx = set(np.where(curr_pred == curr_value)[0].tolist())
+                e_mol, frag_idx, frontier, new_frags = self.successive_add_atoms_ties(mol, e_mol, frag_idx, curr_idx, frontier)
+                successive_frag_list += new_frags
+        else:
+            successive_frag_list = []
+            top_pred_idx = []
+            for pred_i in np.argsort(curr_pred)[::-1]:
+                top_pred_idx.append(pred_i)
+                successive_frag_list.append([tuple(top_pred_idx)])
 
         return {'successive_frag_list': successive_frag_list}
         
                 
 
-    def metric_largest_conn_component_by_k2(self, num_workers, path_pred=None, pred_dict=None, pred_pos=True, metrics=[]):
+    def metric_largest_conn_component_by_k2(self, num_workers, path_pred=None, pred_dict=None, pred_pos=True, use_LCC=True, metrics=[]):
         self.metrics = metrics
 
         init_fn = self._metric_largest_conn_component_by_k_init
         pair_init_fn = self._metric_largest_conn_component_by_k_pair_init_fn
-        result_dict = self.run_eval_multiprocess(num_workers, self._metric_largest_conn_component_by_k_eval , path_pred=path_pred, pred_dict=pred_dict, pred_pos=pred_pos, init_fn=init_fn, pair_init_fn=pair_init_fn)
+        result_dict = self.run_eval_multiprocess(num_workers, self._metric_largest_conn_component_by_k_eval , path_pred=path_pred, pred_dict=pred_dict, pred_pos=pred_pos, init_fn=init_fn, pair_init_fn=pair_init_fn, use_LCC=use_LCC)
         bce_list = []
 
         for smile1, spec1, spec2 in result_dict:
@@ -1507,7 +1608,7 @@ class EvalMetricLargestCCByK:
         # exclude_mol_smaller_k -> when evaluate at per k only include molecules whose total atoms are of that size or smaller
         
         # metric: ['iou', 'recall', 'precision']
-        if metric not in ['iou', 'recall', 'precision']:
+        if metric not in ['iou', 'recall', 'precision', 'size_lcc']:
             raise Exception(f'Invalid metric: {metric}')
         self.metric = metric
         self.metric_list = []
@@ -1530,6 +1631,8 @@ class EvalMetricLargestCCByK:
         self.num_included = np.array([0 for i in range(max_k)])
         
     def update_metric(self, pred_largest_cc, gt_vec, k, save_metric=True):
+        if self.metric == 'size_lcc':
+            return np.sum(pred_largest_cc)
         
         intersect = np.sum(pred_largest_cc & gt_vec)
 
@@ -1539,6 +1642,7 @@ class EvalMetricLargestCCByK:
             union = np.sum(pred_largest_cc)
         elif self.metric == 'recall':
             union = np.sum(gt_vec)
+            
 
         if self.correct_iou_for_k and self.metric == 'iou':
             # normally union = A + B - A^B, but if GT is B and k < B, than what we want really is union = A+k - A^B = A + (B-(B-k) - A^B = (A + B - A^B) - (B-k)

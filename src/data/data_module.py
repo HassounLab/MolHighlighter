@@ -16,8 +16,9 @@ from src.data.collate import CollateMolMCS
 from src.utils.aux import log
 
 class MCSMolDatasetModule:
-    def __init__(self, log_f, batch_size, num_workers, mcs_pairs_path, split_path, split_type, spec_df_path, dataset_name='msgym' ):
-
+    def __init__(self, log_f, batch_size, num_workers, mcs_pairs_path, split_path, split_type, spec_df_path, norm_config=None): # dataset_name='msgym' ):
+            
+        """
         if dataset_name == 'msgym':
             self.element_list = ['H', 'C',  'O', 'N', 'P', 'S', 'Cl', 'F', 'Br', 'I', 'B', 'As', 'Si', 'Se']
         elif dataset_name == 'ms2deepscore':
@@ -26,6 +27,11 @@ class MCSMolDatasetModule:
             raise Exception(f'Invalid dataset_name: {dataset_name}')
 
         self.dataset_name = dataset_name
+        """
+
+        self.norm_config = norm_config
+
+        self.element_list = [ele for ele in norm_config['elements']]
 
         self.df = pd.read_csv(spec_df_path, sep='\t')
         with open(mcs_pairs_path, 'rb') as f:
@@ -152,8 +158,9 @@ class MCSMolDatasetModule:
 
 class MCSDatasetModule:
 
-    def __init__(self, log_f, batch_size, num_workers, mcs_pairs_path, spec_pairs_path, split_path, split_type, spec_df_path, subformula_path=None, dataset_name='msgym' ):
+    def __init__(self, log_f, batch_size, num_workers, mcs_pairs_path, spec_pairs_path, split_path, split_type, spec_df_path, subformula_path=None, norm_config=None): # dataset_name='msgym' ):
 
+        """
         if dataset_name == 'msgym':
             self.element_list = ['H', 'C',  'O', 'N', 'P', 'S', 'Cl', 'F', 'Br', 'I', 'B', 'As', 'Si', 'Se']
         elif dataset_name == 'ms2deepscore':
@@ -162,6 +169,11 @@ class MCSDatasetModule:
             raise Exception(f'Invalid dataset_name: {dataset_name}')
 
         self.dataset_name = dataset_name
+        """
+
+        self.norm_config = norm_config
+
+        self.element_list = [ele for ele in norm_config['elements']]
 
         self.df = pd.read_csv(spec_df_path, sep='\t')
         with open(mcs_pairs_path, 'rb') as f:
@@ -203,6 +215,11 @@ class MCSDatasetModule:
                     formula_norms[e] = max(formula_norms[e], ct)
 
             formula_flare_norms = {}
+
+            for ele, count in zip(self.norm_config['elements'], self.norm_config['flare_counts']):
+                formula_flare_norms[ele] = count
+
+            """
             # base msgym
             #for ele, count in zip(['H', 'C',  'O', 'N', 'P', 'S', 'Cl', 'F', 'Br', 'I', 'B', 'As', 'Si', 'Se'],[102.0, 59.0, 25.0, 13.0, 3.0, 6.0, 6.0, 17.0, 4.0, 4.0, 1.0, 1.0, 5.0, 2.0]): 
             #    formula_flare_norms[ele] = count
@@ -218,6 +235,7 @@ class MCSDatasetModule:
 
             else:
                 raise Exception("Invalid dataset_name: {self.dataset_name}")
+            """
  
             self.norm_stats = {'flare_formula': formula_flare_norms, 'formula': formula_norms, 'max_mz': 1000}
 

@@ -1,10 +1,10 @@
-run_name:  'ms2deepscrore_transformer_final_freeze_test' 
+run_name:  'remove_me' 
 device: 'cuda:4'
 batch_size: 64
 num_workers: 10
 dropout: 0.1
 
-model_type: 'flare_aggregate'   # {'mcs', 'flare_aggregate', 'flare_score_attention', 'peak_deconvolve'}
+model_type: 'mcs'   # {'mcs', 'flare_aggregate', 'flare_score_attention', 'peak_deconvolve'}
 spec_model_type: 'transformer_formula' # {'freeze_dreams', 'dreams_formula', 'transformer_formula', 'flare_formula'}
 mol_model_type: 'gcn'  # {'gcn', 'flare_gcn'}
 
@@ -66,6 +66,7 @@ mcs_pairs_path: 'data/ms2deepscore/splits/ms2deepscore_sampling_old/mcs_pairs2.p
 spec_pairs_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/mol_pair_spec_list.pkl'
 split_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/splits.pkl'
 subformula_path: 'data/ms2deepscore/subformulae_default'
+flare_norm_config_path: 'data/ms2deepscore/norm_config.yaml'
 
 
 
