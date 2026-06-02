@@ -1,4 +1,4 @@
-run_name:  'remove_me' 
+run_name:  'final_dreams_test_study_path' 
 device: 'cuda:4'
 batch_size: 64
 num_workers: 10
@@ -8,7 +8,7 @@ dropout: 0.1
 model_type: 'mcs'   # {'mcs', 'flare_aggregate', 'flare_score_attention', 'peak_deconvolve'}
 
 # freeze_dreams loads representation from files, dreams_formula (not used in proejct), transformer_formula (uses transformer with MIST subformulas), flare_formula (uses the pretrained FLARE spectra encoder)
-spec_model_type: 'transformer_formula' # {'freeze_dreams', 'dreams_formula', 'transformer_formula', 'flare_formula'}
+spec_model_type: 'freeze_dreams' # {'freeze_dreams', 'dreams_formula', 'transformer_formula', 'flare_formula'}
 # gcn: train GCN from scratch, 'flare_gcn': use pretrained FLARE GCN model (when also finetune_flare, the gcn is shared)
 mol_model_type: 'gcn'  # {'gcn', 'flare_gcn'}
 
@@ -27,22 +27,22 @@ spec_nhead: 4
 spec_transformer_ff: 2048
 
 # Molecule Encoder
-gnn_channels: [64, 64, 64, 64, 64]
+gnn_channels: [32, 32, 32, 32, 32]
 # When injecting spectra information into the GNN, it first gets projected down to a lower dimension. graph_proj_dim is used with mcs, and graph_proj_node_dim is used with flare_aggregate
-graph_proj_dim: 256 # float or null (graph rep in GCN is projected by linear layer into this)
-graph_proj_node_dim: 256 # for flare aggreate when we need to project the new features into a lower dimension to add onto each node
+graph_proj_dim: 128 # float or null (graph rep in GCN is projected by linear layer into this)
+graph_proj_node_dim: 128 # for flare aggreate when we need to project the new features into a lower dimension to add onto each node
 
 # Peak Mol Encoder. Not used, original prupose was to encode a graph representation of the atom scores FLARE assigns to a peak, and concatenates that into peaks
 peak_mol_score_dim : 78
 use_peak_mol_score_enc: False
 
 # Prediction head
-mlp_dims: [32, 32, 32, 32, 32]
+mlp_dims: [32, 32]
 
 # Optimizer parameterse
-lr: 0.0001
+lr: 0.001
 lr_flare: 1.0e-3 # assigns the FLARE part of the model a different learning rate form the rest of the model so the pretrained model will not tune as much
-l2: 1.0e-5
+l2: 0.0
 max_epochs: 100
 patience: 10
 
@@ -54,22 +54,24 @@ num_samples_valid: 50_000
 
 dataset_name: 'ms2deepscore' # 'msgym', 'ms2deepscore'
 
-spec_tsv_path: 'data/ms2deepscore/data.tsv'
-mcs_pairs_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/mcs_pairs.pkl'
-spec_pairs_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/mol_pair_spec_list.pkl'
-split_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/splits.pkl'
-subformula_path: 'data/ms2deepscore/subformulae_default'
-flare_norm_config_path: 'data/ms2deepscore/norm_config.yaml'
+spec_tsv_path: 'ori_data/ms2deepscore/data.tsv'
+mcs_pairs_path: 'ori_data/ms2deepscore/splits/ms2deepscore_sampling_old/mcs_pairs2.pkl'
+spec_pairs_path: 'ori_data/ms2deepscore/splits/ms2deepscore_sampling/mol_pair_spec_list.pkl'
+split_path: 'ori_data/ms2deepscore/splits/ms2deepscore_sampling/splits.pkl'
+subformula_path: 'ori_data/ms2deepscore/subformulae_default'
+flare_norm_config_path: 'ori_data/ms2deepscore/norm_config.yaml'
 
+test_tsv_path: 'ori_data/gnps_study/test_df.tsv'
+test_pairs_path: 'ori_data/gnps_study/path_pairs.pkl'
+test_dreams_emb_path: 'ori_data/gnps_study/ms2deepscore_dreams_emb.pkl'
 
-
-dreams_emb_path: 'results/pretrained_reps/ms2deepscore_dreams_emb.pkl'
-dreams_ckpt_path: 'results/pretrained_reps/dreams.ckpt'
-flare_pair_scores: 'results/pretrained_reps/ms2deepscore_peak_atom_scores.pkl' # peak to atom
-flare_ckpt_path: 'results/pretrained_reps/flare_ms2deepscore.ckpt'  
+dreams_emb_path: 'ori_results/pretrained_reps/ms2deepscore_dreams_emb.pkl'
+dreams_ckpt_path: 'ori_results/pretrained_reps/dreams.ckpt'
+flare_pair_scores: 'ori_results/pretrained_reps/ms2deepscore_peak_atom_scores.pkl' # peak to atom
+flare_ckpt_path: 'ori_results/pretrained_reps/flare_ms2deepscore.ckpt'  
 
 # just use split_split, this is correct as long as you garunatee that a every spectra in one split is not paired with a spectra from another split
 data_split_type: "split_split" # 'train_eval', 'split_split', 'rand_pairs'
 
 seed: 0
-checkpoint_path: null # "results/ms2deepscrore_transformer_final_freeze/best_model.pt"
+checkpoint_path: 'ori_results/ms2deepscore_dreams_hparams/ms2deepscore_dreams_dropout=0.1_gnn_channels=32_32_32_32_32_graph_proj_dim=128_lr=0.001_mlp_dims=32_32_l2=0.0/best_model.pt' # "results/ms2deepscrore_transformer_final_freeze/best_model.pt"

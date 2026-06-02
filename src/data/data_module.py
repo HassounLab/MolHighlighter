@@ -10,6 +10,7 @@ from torch.utils.data import RandomSampler
 
 from src.data.dataset import MCSDataset
 from src.data.dataset import MolMCSDataset
+from src.data.dataset import InferenceMCSDataset
 from src.data.collate import CollateMCS
 from src.data.collate import CollateMolMCS
 
@@ -158,7 +159,7 @@ class MCSMolDatasetModule:
 
 class MCSDatasetModule:
 
-    def __init__(self, log_f, batch_size, num_workers, mcs_pairs_path, spec_pairs_path, split_path, split_type, spec_df_path, subformula_path=None, norm_config=None): # dataset_name='msgym' ):
+    def __init__(self, log_f, batch_size, num_workers, mcs_pairs_path, spec_pairs_path, split_path, split_type, spec_df_path, subformula_path=None, norm_config=None, test_df_path=None, test_pairs_path=None): # dataset_name='msgym' ):
 
         """
         if dataset_name == 'msgym':
@@ -195,6 +196,17 @@ class MCSDatasetModule:
         if split_type not in ['train_eval', 'split_split', 'rand_pairs']:
             raise Exception(f'invalid split_type: {split_type}')
         self.split_type = split_type
+
+        if test_df_path is not None:
+            self.auxilary_test = True
+            self.test_df = pd.read_csv(test_df_path, sep='\t')
+            with open(test_pairs_path, 'rb') as f:
+                self.test_pairs = pickle.load(f)
+
+            valid_spec = set(np.unique(self.test_df.identifier).tolist())
+            self.test_pairs = [(s1,s2) for s1,s2 in self.test_pairs if s1 in valid_spec and s2 in valid_spec]
+        else:
+            self.auxilary_test = False
 
     def calc_normalization_stats(self, save_path=None, load_path=None):
         if self.subformula_path is None:
@@ -244,6 +256,11 @@ class MCSDatasetModule:
         
         for curr_split, use_curr_split in [('train', build_train), ('valid', build_valid), ('test', build_test)]:
             if not use_curr_split:
+                continue
+
+            if self.auxilary_test and curr_split == 'test':
+                curr_data = InferenceMCSDataset(self.test_df, self.test_pairs, self.subformula_path, norm_stats=self.norm_stats, element_list=tuple(self.element_list) )
+                self.datasets[curr_split] = curr_data
                 continue
             
             split_entries = set(self.splits[curr_split])

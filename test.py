@@ -67,8 +67,10 @@ if __name__ == "__main__":
     torch.backends.cudnn.deterministic = True
     torch.backends.cudnn.benchmark = False
 
+    norm_config = yaml.safe_load(open(params['flare_norm_config_path'], 'r'))
+
     mcs_data_module = MCSDatasetModule(f_log, batch_size=params['batch_size'], num_workers=params['num_workers'],
-                                       mcs_pairs_path=params['mcs_pairs_path'], spec_pairs_path=params['spec_pairs_path'], split_path=params['split_path'], split_type=params['data_split_type'], spec_df_path=params['spec_tsv_path'], subformula_path=params['subformula_path'], dataset_name=params['dataset_name'])
+                                       mcs_pairs_path=params['mcs_pairs_path'], spec_pairs_path=params['spec_pairs_path'], split_path=params['split_path'], split_type=params['data_split_type'], spec_df_path=params['spec_tsv_path'], subformula_path=params['subformula_path'], test_df_path=params['test_tsv_path'], test_pairs_path=params['test_pairs_path'], norm_config=norm_config)
 
 
     mcs_data_module.calc_normalization_stats()

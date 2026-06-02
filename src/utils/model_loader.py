@@ -57,7 +57,10 @@ class ModelLoader:
         if spec_model_type == 'freeze_dreams' and model_type == 'mcs':
             spec_enc_name = 'spec_enc'
             if spec_enc_name not in self.model_dict:
-                spec_enc = DreaMSEmbeddings(params['dreams_emb_path'], params['device'])
+                if self.params['test_dreams_emb_path'] is not None:
+                    spec_enc = DreaMSEmbeddings([params['dreams_emb_path'], params['test_dreams_emb_path']], params['device'])
+                else:
+                    spec_enc = DreaMSEmbeddings(params['dreams_emb_path'], params['device'])
                 self.model_dict[spec_enc_name] = spec_enc
         elif spec_model_type == 'dreams_formula' and model_type == 'mcs':
             spec_enc_name = 'spec_enc'

@@ -7,8 +7,14 @@ class DreaMSEmbeddings(torch.nn.Module):
     def __init__(self, path_embeddings, device):
         super(DreaMSEmbeddings, self).__init__()
         
-        with open(path_embeddings, 'rb') as f:
-            self.spec_id_to_emb = pickle.load(f)
+        if type(path_embeddings) != list:
+            path_embeddings = [path_embeddings]
+
+        self.spec_id_to_emb = {}
+
+        for curr_path in path_embeddings:
+            with open(curr_path, 'rb') as f:
+                self.spec_id_to_emb = self.spec_id_to_emb | pickle.load(f)
 
         self.device = device
 
