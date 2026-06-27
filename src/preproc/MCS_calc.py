@@ -46,13 +46,13 @@ class MCSBatchRun:
         m1 = Chem.MolFromSmiles(smile1)
         m2 = Chem.MolFromSmiles(smile2)
 
-        Chem.Kekulize(m1, clearAromaticFlags=True)
-        Chem.Kekulize(m2, clearAromaticFlags=True)
+        Chem.SanitizeMol(m1)
+        Chem.SanitizeMol(m2)
 
         start_time = time.time()
         mcs_result = rdFMCS.FindMCS([m1, m2],
                                atomCompare=rdFMCS.AtomCompare.CompareElements,
-                               bondCompare=rdFMCS.BondCompare.CompareOrder,
+                               bondCompare=rdFMCS.BondCompare.CompareOrderExact,
                                matchValences=True,
                                ringMatchesRingOnly=True,
                                completeRingsOnly=True,
@@ -105,6 +105,9 @@ class MCSBatchRun:
                 curr_run_dict = pickle.load(f)
         else:
             curr_run_dict = { (smile1, smile2): (None, 0) for smile1, smile2 in mcs_pairs }
+            print(len(mcs_pairs))
+            print(len(curr_run_dict))
+
 
         num_tasks = 0
         for smile1, smile2 in curr_run_dict:

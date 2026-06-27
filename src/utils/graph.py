@@ -1,7 +1,14 @@
+from typing import Optional
+
 from rdkit import Chem
 
 
-def get_edge_substruct_match(mcs_pattern, mol, idx_atom=None, check_bond_type=True):
+def get_edge_substruct_match(
+    mcs_pattern: Chem.Mol,
+    mol: Chem.Mol,
+    idx_atom: Optional[tuple[int, ...]] = None,
+    check_bond_type: bool = True,
+) -> tuple[int, ...]:
     """
 
     Parameters:

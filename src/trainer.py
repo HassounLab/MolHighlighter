@@ -9,15 +9,82 @@ from src.utils.aux import log
 
 import time
 from datetime import timedelta
+from typing import TYPE_CHECKING, Callable, IO, Optional
+
+if TYPE_CHECKING:
+    from src.data.batch import MCSBatch
 
 
 class Trainer:
-    
+    """Training manager for PyTorch models with early stopping and checkpointing.
+
+    Handles the full training loop over train/validation splits, tracks
+    per-batch losses, applies early stopping based on validation loss, and
+    saves the best model checkpoint to disk.
+
+    Attributes
+    ----------
+    TRAIN : int
+        Integer constant identifying the training split.
+    VALID : int
+        Integer constant identifying the validation split.
+    TEST : int
+        Integer constant identifying the test split.
+    """
+
     TRAIN = 0
     VALID = 1
     TEST = 2
 
-    def __init__(self, model, model_dict, loss_dict, lr, lr_flare, l2, max_epochs, patience, result_path, log_f, stderr, device):
+    def __init__(
+        self,
+        model: torch.nn.Module,
+        model_dict: dict[str, torch.nn.Module],
+        loss_dict: dict[str, Callable],
+        lr: float,
+        lr_flare: float,
+        l2: float,
+        max_epochs: int,
+        patience: int,
+        result_path: str,
+        log_f: IO,
+        stderr: IO,
+        device: torch.device,
+    ) -> None:
+        """Initialize the Trainer and configure optimizer parameter groups.
+
+        Models in ``model_dict`` with names ``'flare_formula'`` or
+        ``'flare_gcn'`` are assigned ``lr_flare``; all other parameters
+        (including the primary ``model``) use ``lr``.
+
+        Parameters
+        ----------
+        model : torch.nn.Module
+            An MCS pipeline model from mcs_pipelines.py, which runs all models from `model_dict` togethor to form a final prediction
+        model_dict : dict of {str, torch.nn.Module}
+            Named sub-models that are composed by `model` to make the prediction. 
+        loss_dict : dict of {str, callable}
+            Named loss functions; each callable must return
+            ``(scalar_value, loss_tensor)``.
+        lr : float
+            Learning rate for all non-flare models.
+        lr_flare : float
+            Learning rate for flare-specific model parameters.
+        l2 : float
+            L2 weight-decay coefficient for the Adam optimizer.
+        max_epochs : int
+            Maximum number of training epochs before stopping.
+        patience : int
+            Number of epochs without validation improvement before early stop.
+        result_path : str
+            Directory where logs and model checkpoints are written.
+        log_f : file-like
+            File handle used by :func:`src.utils.aux.log` for text logging.
+        stderr : file-like
+            File handle used as the tqdm progress-bar output stream.
+        device : torch.device
+            Device to which all models are moved.
+        """
         self.model = model.to(device)
         self.model_dict = model_dict
         for model_name in model_dict:
@@ -56,12 +123,46 @@ class Trainer:
         self.epoch_batch_sizes_valid = []
         self.epoch_batch_sizes_test = []
 
-    def setup_data(self, train_loader=None, valid_loader=None, test_loader=None):
+    def setup_data(
+        self,
+        train_loader: Optional[torch.utils.data.DataLoader] = None,
+        valid_loader: Optional[torch.utils.data.DataLoader] = None,
+        test_loader: Optional[torch.utils.data.DataLoader] = None,
+    ) -> None:
+        """Attach data loaders for each split.
+
+        Parameters
+        ----------
+        train_loader : DataLoader, optional
+            Loader for the training split.
+        valid_loader : DataLoader, optional
+            Loader for the validation split.
+        test_loader : DataLoader, optional
+            Loader for the test split.
+        """
         self.train_loader = train_loader
         self.valid_loader = valid_loader
         self.test_loader = test_loader
 
-    def calculate_aggregate(self):
+    def calculate_aggregate(self) -> dict[str, float]:
+        """Computes the loss averaged across all data-points in the entire dataset, by usign per-batch average losses and batch sizes to re-calculate epoch-wide averages
+
+        Reads ``self.epoch_losses`` and the corresponding
+        ``epoch_batch_sizes_*`` lists to produce a weighted mean for each
+        tracked loss key.
+
+        Returns
+        -------
+        res : dict of {str, float}
+            Mapping from each loss key (e.g. ``'train_loss'``) to its
+            weighted-average scalar value over the epoch.
+
+        Raises
+        ------
+        Exception
+            If a loss key has an unrecognised prefix (not ``'train'``,
+            ``'valid'``, or ``'test'``).
+        """
         res = {}
         for key in self.epoch_losses:
             prefix = key.split('_')[0]
@@ -80,7 +181,31 @@ class Trainer:
         return res
 
 
-    def step(self, batch, split):
+    def step(self, batch: "MCSBatch", split: int) -> torch.Tensor:
+        """Run a single forward pass (and backward pass for training).
+
+        Computes predictions, evaluates all losses in ``self.loss_dict``,
+        appends per-batch loss values to ``self.epoch_losses``, and—when
+        ``split`` is ``Trainer.TRAIN``—performs the backward pass and
+        optimizer step.
+
+        Parameters
+        ----------
+        batch : src.data.batch.MCSBatch
+            Batch object containing data to run through the model
+        split : int
+            One of ``Trainer.TRAIN``, ``Trainer.VALID``, or ``Trainer.TEST``. Train split will run back-propegation
+
+        Returns
+        -------
+        pred : torch.Tensor
+            Flattened model predictions for all nodes in the batch.
+
+        Raises
+        ------
+        Exception
+            If ``split`` is not one of the three recognised constants.
+        """
         batch.set_device(self.device)
 
         if split == Trainer.TRAIN:
@@ -95,7 +220,7 @@ class Trainer:
         else:
             raise Exception(f'invalid split value: {split}')
 
-        pred = self.model(batch).flatten()
+        pred = self.model(batch, rep_dict={}).flatten()
         labels = batch.ref_mol_batch.dgl_batch.ndata['label'].flatten()
 
         total_loss = 0
@@ -118,12 +243,32 @@ class Trainer:
 
         return pred
 
-    def build_iter(self, loader):
+    def build_iter(self, loader: torch.utils.data.DataLoader) -> tqdm.tqdm:
+        """Wrap a data loader in an enumerated tqdm progress bar. Used to manage tqdm to stderr so it does not clog up our file of error messages
+
+        Parameters
+        ----------
+        loader : DataLoader
+            Data loader to iterate over.
+
+        Returns
+        -------
+        iterable : tqdm.tqdm
+            Enumerated, progress-bar-wrapped iterator over ``loader``.
+        """
         iterable = enumerate(loader)
         iterable = tqdm.tqdm(iterable, leave=False, total=len(loader), file=self.stderr, bar_format='{desc:<5.5}{percentage:3.0f}%|{bar:50}{r_bar}')
         return iterable
 
-    def fit(self):
+    def fit(self) -> None:
+        """Train the model with early stopping on validation loss.
+
+        Iterates up to ``self.max_epochs`` epochs. Each epoch runs a full
+        training pass followed by a validation pass, logs aggregate losses to
+        ``logs.csv`` under ``self.result_path``, and saves a checkpoint
+        whenever validation loss improves. Stops early if no improvement is
+        seen for ``self.patience`` consecutive epochs.
+        """
         best_valid_loss = None
         best_valid_epoch = None
 
@@ -179,20 +324,55 @@ class Trainer:
                 log(self.log_f, 'paitence exceeded, ending early')
                 break
             
-    def save_model(self):
+    def save_model(self) -> None:
+        """Save the current model and auxiliary model state dicts to disk.
+
+        Writes a single ``.pt`` file at
+        ``<result_path>/best_model.pt`` containing the state dicts of
+        ``self.model`` and all models in ``self.model.model_dict``.
+        """
         file_path = os.path.join(self.result_path, 'best_model.pt')
         model_params = {'model': self.model.state_dict()}
         for model_name in self.model.model_dict:
             model_params[model_name] = self.model.model_dict[model_name].state_dict()
         torch.save(model_params, file_path)
 
-    def load_model(self, result_path):
+    def load_model(self, result_path: str) -> None:
+        """Load model and auxiliary model weights from a checkpoint file.
+
+        Parameters
+        ----------
+        result_path : str
+            Path to the ``.pt`` checkpoint file produced by
+            :meth:`save_model`.
+        """
+        if result_path is None:
+            return
+
         model_params = torch.load(result_path)
         self.model.load_state_dict(model_params['model'])
         for model_name in self.model.model_dict:
             self.model.model_dict[model_name].load_state_dict(model_params[model_name])
 
-    def run_infer(self, split):
+    def run_infer(self, split: int) -> None:
+        """Run inference on a single split and persist predictions.
+
+        Sets all models to eval mode, iterates over the requested loader,
+        accumulates node-level predictions keyed by
+        ``(ref_smiles, ref_spec_id, query_spec_id)``, writes aggregate losses
+        to ``logs.csv``, and serialises the prediction dict to ``preds.pkl``
+        under ``self.result_path``.
+
+        Parameters
+        ----------
+        split : int
+            One of ``Trainer.TRAIN``, ``Trainer.VALID``, or ``Trainer.TEST``.
+
+        Raises
+        ------
+        Exception
+            If ``split`` is not one of the three recognised constants.
+        """
         log(self.log_f, 'starting inference:')
         # run each step, saving loss
         # create a df of the average of just this

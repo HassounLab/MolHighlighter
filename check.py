@@ -74,7 +74,7 @@ num_finished = 0
 #for file_path in glob.glob('results/random_shuffle_formula_transformer_*'):
 #for file_path in glob.glob('results/ms2deepscore_dreams_dropout=*'):
 #for file_path in glob.glob('results/ms2deepscore_transformer_freeze_dropout=*'):
-for file_path in glob.glob('results/ms2deepscore_transformer_finetune_dropout=*'):
+for file_path in glob.glob('ori_results/ms2deepscore_transformer_finetune_dropout=*'):
     if '_test' in file_path:
         continue
     log_path = os.path.join(file_path, 'logs.csv')

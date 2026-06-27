@@ -33,20 +33,21 @@ def download_ms2deepscore():
     subprocess.run(['wget', '-O', 'data/ms2deepscore/positive_testing_spectra.mgf', 'https://zenodo.org/records/13934470/files/positive_testing_spectra.mgf?download=1'])
     subprocess.run(['wget', '-O', 'data/ms2deepscore/positive_training_spectra.mgf', 'https://zenodo.org/records/13934470/files/positive_training_spectra.mgf?download=1'])
     subprocess.run(['wget', '-O', 'data/ms2deepscore/positive_validation_spectra.mgf', 'https://zenodo.org/records/13934470/files/positive_validation_spectra.mgf?download=1'])
-    
-def process_mgf():
+ 
+def merge_ms2deepscore():
     merge_mgf('data/ms2deepscore/train_combined_base.mgf', 'data/ms2deepscore/positive_training_spectra.mgf', 'data/ms2deepscore/negative_training_spectra.mgf', canonize_smiles=False)
     merge_mgf('data/ms2deepscore/valid_combined_base.mgf', 'data/ms2deepscore/positive_validation_spectra.mgf', 'data/ms2deepscore/negative_validation_spectra.mgf', canonize_smiles=False)
     merge_mgf('data/ms2deepscore/test_combined_base.mgf', 'data/ms2deepscore/positive_testing_spectra.mgf', 'data/ms2deepscore/negative_testing_spectra.mgf', canonize_smiles=False)
 
+def process_mgf():
     assign_title('data/ms2deepscore/train_combined_base.mgf', 'data/ms2deepscore/valid_combined_base.mgf', 'data/ms2deepscore/test_combined_base.mgf')
-
     find_formula_elements('data/ms2deepscore/train_combined_base.mgf', 'data/ms2deepscore/valid_combined_base.mgf', 'data/ms2deepscore/test_combined_base.mgf', "data/ms2deepscore/element_data.json")
 
 def run_subforms():
     os.makedirs('data/ms2deepscore/subformulae_default', exist_ok=True)
     calc_subformulas('data/ms2deepscore/train_combined_base.mgf', 'data/ms2deepscore/valid_combined_base.mgf', 'data/ms2deepscore/test_combined_base.mgf', 'data/ms2deepscore/element_data.json', 'data/ms2deepscore/subformulae_default')
 
+# change to require use to provide us with all possible pairs to sample from
 def build_mcs():
     os.makedirs('data/ms2deepscore/splits/ms2deepscore_sampling', exist_ok=True)
 
@@ -101,7 +102,7 @@ def run_mcs():
     mcs_batch_run.run(all_pairs, timeout=1, num_workers=30)
     mcs_batch_run.run(timeout=10, num_workers=30)
     mcs_batch_run.run(timeout=60, num_workers=30)
-    mcs_batch_run.run(timeout=600, num_workers=5)
+    mcs_batch_run.run(timeout=600, num_workers=10)
 
 def construct_splits():
     with open('data/ms2deepscore/splits/ms2deepscore_sampling/smiles_pairs.pkl', 'rb') as f:
@@ -218,6 +219,9 @@ def construct_flare_pred_data():
     cand_dict = {}
 
     for smile1, smile2 in mol_pair_spec_list:
+        if ('.' in smile1) or ('.' in smile2):
+            continue
+
         for s1, s2 in [ (smile1, smile2), (smile2, smile1) ]:
             if s1 not in cand_dict:
                 cand_dict[s1] = [s1]
@@ -269,7 +273,7 @@ def _get_rep(spec_datas):
 
 def run_dreams():
     
-    df = pd.read_csv('ori_data/ms2deepscore/data.tsv', sep='\t')
+    df = pd.read_csv('data/ms2deepscore/data.tsv', sep='\t')
 
     spec_id_list = []
     spec_datas = []
@@ -307,7 +311,8 @@ def run_dreams():
 parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)
 group = parser.add_mutually_exclusive_group(required=True)
 
-group.add_argument("-i", "--init_data", action="store_true", help="Downloads and setups the raw mgf data from ms2deepscore")
+group.add_argument("-t", "--init_ms2deepscore_data", action="store_true", help="Downloads and setups the raw mgf data from ms2deepscore")
+group.add_argument("-i", "--init_data", action="store_true", help="Checks and processes any mgf split files for any dataset")
 group.add_argument("-f", "--run_subform", action="store_true", help="Parallel batch run of peak subformulas, may want to put in screen")
 group.add_argument("-m", "--build_mcs", action="store_true", help="Selects MCS pairs and saves smile pairs to construct MCS from")
 group.add_argument("-r", "--run_mcs", action="store_true", help="Parallel batch run MCS calculation, may want to put in screen")
@@ -319,9 +324,12 @@ group.add_argument("-l", "--get_flare_data", action="store_true", help="Generate
     
 args = parser.parse_args()
 
-if args.init_data:
+if args.init_ms2deepscore_data:
     download_ms2deepscore()
+    merge_ms2deepscore()
     process_mgf()
+elif args.init_data:
+    ...
 elif args.run_subform:
     run_subforms()
 elif args.build_mcs:

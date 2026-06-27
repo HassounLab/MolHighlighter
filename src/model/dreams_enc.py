@@ -1,7 +1,9 @@
 import torch
 import torch.nn as nn
 from math import ceil
+from types import SimpleNamespace
 from src.model.encoder import MLP
+from src.data.feature import get_from_batch
 
 from torch.nn import Parameter
 import torch.nn.functional as F
@@ -27,8 +29,6 @@ class BaseDreaMSTransformer(nn.Module):
         return self.transformer_encoder(spec_tokens, src_mask, graphormer_dists)
 
 
-#TODO: confirm constructor parameters in saved model inspection
-# basically runs pos_encoding on mz on input and applies contarstive head
 class DreaMS(BaseDreaMSTransformer):
     PAD = -1
 
@@ -102,23 +102,21 @@ class DreaMS(BaseDreaMSTransformer):
 
 # replaces tokenization layer with one that uses formulas
 class DreaMSFormula(BaseDreaMSTransformer):
-    INTENSITY = 1
     PAD = -1
 
-    def __init__(self, d_model=1024, n_layers=7, nheads=8, dropout=0.1, vanilla_transformer=False, d_graphormer_dim=0, diff_form_dim=64, form_in_dim=12, form_dims=[64], graphormer_form_diffs=True):
+    def __init__(self, spectra_feature, d_model=1024, n_layers=7, nheads=8, dropout=0.1, vanilla_transformer=False, d_graphormer_dim=0, diff_form_dim=64, form_dims=[64], graphormer_form_diffs=True, pred_feature=None):
         super().__init__(d_model=d_model, n_layers=n_layers, nheads=nheads, dropout=dropout, vanilla_transformer=vanilla_transformer, d_graphormer_dim=d_graphormer_dim)
 
-        form_in_dim += DreaMSFormula.INTENSITY
+        if pred_feature is not None:
+            pred_feature.dim = d_model
 
-        
-        self.formulaEnc = MLP(in_dim=form_in_dim, hidden_dims=form_dims+[d_model], dropout=dropout)
-        self.head = nn.Linear(d_model, d_model, bias=True)
+        self.spectra_feature = spectra_feature
+        self.pred_feature = pred_feature
+        self.hparam = SimpleNamespace(d_model=d_model, n_layers=n_layers, nheads=nheads, dropout=dropout, vanilla_transformer=vanilla_transformer, d_graphormer_dim=d_graphormer_dim, diff_form_dim=diff_form_dim, form_dims=form_dims, graphormer_form_diffs=graphormer_form_diffs)
 
-        if graphormer_form_diffs:
-            self.formulaProj = torch.nn.Linear(form_in_dim, diff_form_dim)
-
-        self.graphormer_form_diffs = graphormer_form_diffs
-
+        self.finished_construction = False
+        if spectra_feature.is_complete(): 
+            self.finish_construction()
 
     # uses formula head to project, then use pairwise diffs
     def _forward(self, spec):
@@ -127,10 +125,10 @@ class DreaMSFormula(BaseDreaMSTransformer):
 
         spec_reps = self.formulaEnc(spec)
 
-        if self.graphormer_form_diffs:
+        if self.hparam.graphormer_form_diffs:
             form_reps = self.formulaProj(spec)
             graphormer_dists = form_reps.unsqueeze(2) - form_reps.unsqueeze(1)
-        
+
         spec_reps = self.transformer_encoder(spec_reps, pad, graphormer_dists)
 
         # uses precursor peak to project head an output rep
@@ -139,14 +137,40 @@ class DreaMSFormula(BaseDreaMSTransformer):
 
         return spec_rep
 
-    def forward(self, spec_batch):
-        spec = torch.cat([spec_batch.formulas, spec_batch.intensity.unsqueeze(-1)], dim=-1)
+    def forward(self, spec_batch, rep_dict=None):
+        feat_list = [
+            get_from_batch(spec_batch.formulas, self.spectra_feature.formula_features, rep_dict),
+            get_from_batch(spec_batch.mz, self.spectra_feature.mz_features, rep_dict),
+            get_from_batch(spec_batch.intensity, self.spectra_feature.intensity_features, rep_dict)
+        ]
+
+        spec = torch.cat([f for f in feat_list if f is not None], dim=-1)
         return self._forward(spec)
 
     def load_pretrained(self, device, model_ckpt):
         pretrain_path = model_ckpt
         state_dict = torch.load(pretrain_path, map_location=device)['state_dict']
         self.load_state_dict(state_dict, strict=False)
+
+    def finish_construction(self):
+        if self.finished_construction:
+            return
+
+        form_in_dim = 0
+        form_in_dim += 0 if self.spectra_feature.formula_features is None else self.spectra_feature.formula_features.get_dim()
+        form_in_dim += 0 if self.spectra_feature.mz_features is None else self.spectra_feature.mz_features.get_dim()
+        form_in_dim += 0 if self.spectra_feature.intensity_features is None else self.spectra_feature.intensity_features.get_dim()
+
+        self.formulaEnc = MLP(in_dim=form_in_dim, hidden_dims=self.hparam.form_dims + [self.hparam.d_model], dropout=self.hparam.dropout)
+        self.head = nn.Linear(self.hparam.d_model, self.hparam.d_model, bias=True)
+
+        if self.hparam.graphormer_form_diffs:
+            self.formulaProj = torch.nn.Linear(form_in_dim, self.hparam.diff_form_dim)
+
+        self.finished_construction = True
+
+    def is_constructed(self):
+        return self.finished_construction
 
 class FeedForwardDreaMS(nn.Module):
 

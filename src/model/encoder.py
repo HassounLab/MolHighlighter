@@ -1,6 +1,23 @@
 import torch
 
 class MLP(torch.nn.Module):
+    """Multi-layer perceptron with optional dropout and final activation.
+
+    Parameters
+    ----------
+    in_dim : int
+        Dimensionality of the input features.
+    hidden_dims : list of int
+        Sizes of each layer. The last element is the output dimension; all
+        preceding elements define intermediate hidden layers.
+    dropout : float, optional
+        Dropout probability applied after each hidden layer activation.
+        Default is 0.1.
+    final_activation : {'relu', 'sigmoid', 'softmax'} or None, optional
+        Activation applied after the final linear layer. None means no
+        activation. Default is None.
+    """
+
     def __init__(self, in_dim, hidden_dims, dropout=0.1, final_activation=None):
         super(MLP, self).__init__()
 

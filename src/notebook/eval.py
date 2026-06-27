@@ -18,13 +18,8 @@ class Evaluation:
     def get_mcs_idx(self, smile, smarts):
         mol = Chem.MolFromSmiles(smile)
         smarts = Chem.MolFromSmarts(smarts)
-        
-        idx_list = [list(e) for e in mol.GetSubstructMatches(smarts)]
-        if len(idx_list) > 0:
-            return idx_list
+        Chem.SanitizeMol(mol)
 
-        Chem.Kekulize(mol, clearAromaticFlags=True)
-        Chem.Kekulize(smarts, clearAromaticFlags=True)
         idx_list = [list(e) for e in mol.GetSubstructMatches(smarts)]
         return idx_list
 
@@ -1566,6 +1561,10 @@ class Evaluation:
                     eval_value = np.sum(gt[thr_idx])/len(thr_idx)
                 elif metric == 'recall':
                     eval_value = np.sum(gt[thr_idx])/np.sum(gt) 
+                elif metric == 'iou':
+                    intersect = np.sum(gt[thr_idx])
+                    union = len(thr_idx) + np.sum(gt) - intersect
+                    eval_value = intersect/union
 
                 res[-1].append(eval_value)
 

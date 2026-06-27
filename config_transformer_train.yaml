@@ -1,0 +1,72 @@
+run_name:  'transformer' 
+device: 'cuda:4'
+batch_size: 64
+num_workers: 10
+dropout: 0.1
+
+
+model_type: 'mcs'   # {'mcs', 'flare_aggregate'}
+
+# freeze_dreams loads representation from files, dreams_formula (not used in proejct), transformer_formula (uses transformer with MIST subformulas), flare_formula (uses the pretrained FLARE spectra encoder)
+spec_model_type: 'transformer_formula' # {'freeze_dreams', 'dreams_formula', 'transformer_formula', 'flare_formula'}
+# gcn: train GCN from scratch, 'flare_gcn': use pretrained FLARE GCN model (when also finetune_flare, the gcn is shared)
+mol_model_type: 'gcn'  # {'gcn', 'flare_gcn'}
+
+# when using flare_aggreagete, instead of load scores from a file, directly predict them with the FLARE pretrained model and finetune it
+finetune_flare: False
+
+# DreaMS: Not used, only for dreams_formula
+dreams_form_dims: [64, 64, 64]
+
+# Spectra Transformer
+use_spec_cross_attn: True
+spec_form_dims: [256, 256]
+spec_transformer_nlayers: 1
+spec_dmodel: 256
+spec_nhead: 4
+spec_transformer_ff: 2048
+
+# Molecule Encoder
+gnn_channels: [64, 64, 64, 64, 64]
+# When injecting spectra information into the GNN, it first gets projected down to a lower dimension. graph_proj_dim is used with mcs, and graph_proj_node_dim is used with flare_aggregate
+graph_proj_dim: 256 # float or null (graph rep in GCN is projected by linear layer into this)
+graph_proj_node_dim: 256 # for flare aggreate when we need to project the new features into a lower dimension to add onto each node
+
+# Prediction head
+use_graph_feat: True
+mlp_dims: [32, 32, 32, 32, 32]
+
+# Optimizer parameterse
+lr: 0.0001
+lr_flare: 1.0e-5 # assigns the FLARE part of the model a different learning rate form the rest of the model so the pretrained model will not tune as much
+l2: 1.0e-5
+max_epochs: 100
+patience: 10
+
+# Preprocessing parameters
+precursor_intensity: 1.1
+add_precursor_peak: True
+num_samples_train: 500_000
+num_samples_valid: 50_000
+
+dataset_name: 'ms2deepscore' # 'msgym', 'ms2deepscore'
+
+spec_tsv_path: 'data/ms2deepscore/data.tsv'
+mcs_pairs_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/mcs_pairs.pkl'
+spec_pairs_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/mol_pair_spec_list.pkl'
+split_path: 'data/ms2deepscore/splits/ms2deepscore_sampling/splits.pkl'
+subformula_path: 'data/ms2deepscore/subformulae_default'
+flare_norm_config_path: 'data/ms2deepscore/norm_config.yaml'
+
+# set to null, to use test split, specify if you want to run DreaMS model on a new test_pairs, where gt. does not need to be provided
+test_tsv_path: null # 'data/gnps_study/test_df.tsv'
+test_pairs_path: 'data/gnps_study/path_pairs.pkl'
+test_dreams_emb_path: 'data/gnps_study/ms2deepscore_dreams_emb.pkl'
+
+dreams_emb_path: 'ori_results/pretrained_reps/ms2deepscore_dreams_emb.pkl'
+dreams_ckpt_path: 'ori_results/pretrained_reps/dreams.ckpt'
+flare_pair_scores: 'ori_results/pretrained_reps/ms2deepscore_peak_atom_scores.pkl' # peak to atom
+flare_ckpt_path: 'ori_results/pretrained_reps/flare_ms2deepscore.ckpt'  
+
+seed: 0
+checkpoint_path: null # 'ori_results/ms2deepscore_transformer_hparams/ms2deepscore_transformer_dropout=0.1_gnn_channels=64_64_64_64_64_graph_proj_dim=256_lr=0.0001_mlp_dims=32_32_32_32_32_l2=1e-05_spec_form_dims=256_256_spec_transformer_nlayers=1_spec_dmodel=256_spec_nh.../best_model.pt' # ori_results/ms2deepscrore_transformer_final_finetune_lr=1e-3/best_model.pt  # ori_results/ms2deepscrore_transformer_final_freeze/best_model.pt # 'ori_results/ms2deepscore_dreams_hparams/ms2deepscore_dreams_dropout=0.1_gnn_channels=32_32_32_32_32_graph_proj_dim=128_lr=0.001_mlp_dims=32_32_l2=0.0/best_model.pt'   # "results/ms2deepscrore_transformer_final_freeze/best_model.pt" 

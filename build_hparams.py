@@ -6,7 +6,7 @@ import re
 
 import glob
 
-with open('ms2deepscore_config.yaml') as f:
+with open('config.yaml') as f:
     ori_params = yaml.load(f, Loader=yaml.FullLoader)
 
 config_array = {
@@ -56,7 +56,7 @@ for curr_idx in sample_idx:
     all_configs.append(curr_config)
 
 config_folders = ['config0', 'config1', 'config2', 'config3']
-gpus = ['cuda:1', 'cuda:2', 'cuda:3', 'cuda:4']
+gpus = ['cuda:1', 'cuda:1', 'cuda:3', 'cuda:3']
 prefix = "ms2deepscore_transformer_finetune"
 
 assert len(config_folders) == len(gpus)

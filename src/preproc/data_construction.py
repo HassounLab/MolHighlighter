@@ -16,7 +16,7 @@ import os
 
 import multiprocessing as mp
 
-def merge_mgf(target_mgf_path: str, *source_mgf_path: str, canonize_smiles=False) -> None:
+def merge_mgf(target_mgf_path: str, *source_mgf_path: str, canonize_smiles=False, smile_key='SMILES') -> None:
     """
     Merges contents of each mgf file path given and saves the combined mgf into the target_mgf_path
 
@@ -43,14 +43,14 @@ def merge_mgf(target_mgf_path: str, *source_mgf_path: str, canonize_smiles=False
             with open(curr_path, 'r') as f_read:
                 with tqdm.tqdm() as pbar:
                     for line in f_read:
-                        if line[:len('SMILES=')] == 'SMILES=' and canonize_smiles:
-                            curr_smile = line[len('SMILES='):].strip()
+                        if line[:len(f'{smile_key}=')] == f'{smile_key}=' and canonize_smiles:
+                            curr_smile = line[len(f'{smile_key}='):].strip()
                             if canonize_smiles:
                                 canon_smiles = Chem.CanonSmiles(curr_smile, useChiral=False)
                                 canon_smiles = Chem.CanonSmiles(canon_smiles, useChiral=False)
-                                f.write(f'SMILES={canon_smiles}\n')
+                                f.write(f'{smile_key}={canon_smiles}\n')
                             else:
-                                f.write(f'SMILES={curr_smile}\n')
+                                f.write(f'{smile_key}={curr_smile}\n')
 
                         else:
                             f.write(line)
@@ -59,6 +59,25 @@ def merge_mgf(target_mgf_path: str, *source_mgf_path: str, canonize_smiles=False
                             pbar.update(1)
 
                     f.write('\n')
+
+def get_all_fields(train_mgf_path, valid_mgf_path, test_mgf_path):
+
+    # find all unique field names across all provided mgfs. provides 2 returns, first a list of fields that are shared by all entires of all mgfs, second fields which appear atleast once
+
+    all_fields = set()
+    universal_fields = None
+
+    for mgf_path in [train_mgf_path, valid_mgf_path, test_mgf_path]:
+        for spectrum in load_spectra(mgf_path):
+            curr_fields = set(spectrum.metadata.keys())
+            all_fields |= curr_fields
+            if universal_fields is None:
+                universal_fields = curr_fields.copy()
+            else:
+                universal_fields = universal_fields & curr_fields
+
+    return list(universal_fields or set()), list(all_fields)
+
 
 def assign_title(train_mgf_path, valid_mgf_path, test_mgf_path):
     """Assigns each spectra in mgf a TITLE field to uniquely identify each spectra."""
@@ -332,7 +351,7 @@ def parse_mgf(mgf_path, df, valid_smiles, allowed_adduct='[M+H]+', fold='train')
     
     all_unique_smiles = []
     
-    with open(mgf_path, 'r') as f:
+    with open(mgf_path, 'r', encoding="utf-8") as f:
 
         curr_data = {}
         is_valid = True

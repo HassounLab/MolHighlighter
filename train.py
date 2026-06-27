@@ -15,15 +15,18 @@ import argparse
 
 from torch.utils.data import DataLoader
 
+from src.data.feature import SpectraFeature, PeakFormulaMZFeature, PeakFormulaIntensityFeature, PeakFormulaFeature
+from src.data.feature import MoleculeFeature, DGLNodeFeature, DGLEdgeFeature
+from src.data.feature import FeatureGroup, RepresentationFeature
+
 from src.data.dataset import MCSDataset
-from src.data.data_module import MCSMolDatasetModule
 from src.data.data_module import MCSDatasetModule
 from src.data.collate import CollateMCS
 
 from src.utils.model_loader import ModelLoader
 
 from src.utils.loss import NodeLevelBCELoss
-from src.utils.loss import RankingLoss
+from src.utils.loss import RCSMSELoss
 
 from src.trainer import Trainer
 
@@ -59,33 +62,52 @@ def main(params, args=None):
     torch.backends.cudnn.benchmark = False
 
     norm_config = yaml.safe_load(open(params['flare_norm_config_path'], 'r'))
+
     
 
-    if params['model_type'] == 'mcs_mol':
-        mcs_data_module = MCSMolDatasetModule(f_log, batch_size=params['batch_size'], num_workers=params['num_workers'],
-                                           mcs_pairs_path=params['mcs_pairs_path'], split_path=params['split_path'], split_type=params['data_split_type'], spec_df_path=params['spec_tsv_path'], norm_config=norm_config) #dataset_name=params['dataset_name'])
-
-    else:
-        mcs_data_module = MCSDatasetModule(f_log, batch_size=params['batch_size'], num_workers=params['num_workers'],
-                                           mcs_pairs_path=params['mcs_pairs_path'], spec_pairs_path=params['spec_pairs_path'], split_path=params['split_path'], split_type=params['data_split_type'], spec_df_path=params['spec_tsv_path'], subformula_path=params['subformula_path'], norm_config=norm_config) # dataset_name=params['dataset_name'])
+    mcs_data_module = MCSDatasetModule(f_log, batch_size=params['batch_size'], num_workers=params['num_workers'],
+                                       mcs_pairs_path=params['mcs_pairs_path'], spec_pairs_path=params['spec_pairs_path'], split_path=params['split_path'], spec_df_path=params['spec_tsv_path'], subformula_path=params['subformula_path'], norm_config=norm_config) # dataset_name=params['dataset_name'])
 
 
     mcs_data_module.calc_normalization_stats()
-    mcs_data_module.create_datasets(build_train=True, build_valid=True)
-        
+
+    if params['spec_model_type'] == 'freeze_dreams':
+        spec_features = SpectraFeature(name='spectra', mz_features=None, intensity_features=None, formula_features=None, use_subformula_peaks=False, norm_stats=mcs_data_module.norm_stats)
+        node_features = DGLNodeFeature(name='dgl_nodes', element_list=tuple(norm_config['elements']))
+        edge_features = DGLEdgeFeature(name='dgl_edges')
+        mol_features = MoleculeFeature('mol_feats', node_features, edge_features, graph_features=None)
+        all_spec_features = spec_features
+        flare_spec_features = spec_features 
+
+    else:
+        intens_features = PeakFormulaIntensityFeature(name='intensity')
+        formula_features = PeakFormulaFeature(name='peak_formulas', element_list=tuple(norm_config['elements']), element_norm_dict=mcs_data_module.norm_stats['formula'])
+        spec_features = SpectraFeature(name='spectra', mz_features=None, intensity_features=intens_features, formula_features=formula_features, use_subformula_peaks=True, norm_stats=mcs_data_module.norm_stats)
+
+        node_features = DGLNodeFeature(name='dgl_nodes', element_list=tuple(norm_config['elements']))
+        edge_features = DGLEdgeFeature(name='dgl_edges')
+        mol_features = MoleculeFeature('mol_feats', node_features, edge_features, graph_features=None)
+
+        flare_formula_features = PeakFormulaFeature(name='peak_flare_formulas', element_list=tuple(norm_config['elements']), element_norm_dict=mcs_data_module.norm_stats['flare_formula'])
+        all_spec_features = SpectraFeature(name='spectra', mz_features=None, intensity_features=intens_features, formula_features=FeatureGroup('both_formulas', [formula_features, flare_formula_features]), use_subformula_peaks=True, norm_stats=mcs_data_module.norm_stats)
+
+        flare_spec_features = SpectraFeature(name='spectra', mz_features=None, intensity_features=intens_features, formula_features=flare_formula_features, use_subformula_peaks=True, norm_stats=mcs_data_module.norm_stats)
+
+    mcs_data_module.create_datasets(all_spec_features, mol_features, build_train=True, build_valid=True)
+       
     train_loader = mcs_data_module.get_train_loader(params['num_samples_train'])
     valid_loader = mcs_data_module.get_valid_loader(params['num_samples_valid'])
 
     log(f_log, 'Finished dataset construction')
 
-    model_loader = ModelLoader(params)
+    model_loader = ModelLoader(params, spec_features, mol_features, flare_spectra_feature = flare_spec_features, flare_molecule_feature=mol_features)
     model = model_loader.get_model(params['model_type'], params['spec_model_type'], params['mol_model_type'])
 
     log(f_log, 'finished model construction')
 
     loss_dict = {
         'bce_loss': NodeLevelBCELoss(loss_weight=1.0)
-        #'rank_loss': RankingLoss(loss_weight=0.02, device=params['device'])
+        #'rcs_loss': RCSMSELoss(loss_weight=1.0, device=params['device'])
     }
 
     trainer = Trainer(model, model_loader.model_dict, loss_dict, lr=params['lr'], lr_flare=params['lr_flare'], l2=params['l2'], max_epochs=params['max_epochs'], patience=params['patience'], result_path=result_path, log_f=f_log, stderr=old_stderr, device=params['device'])
