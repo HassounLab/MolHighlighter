@@ -1,5 +1,5 @@
-run_name:  'remove_me2' 
-device: 'cuda:2'
+run_name:  'remove_me' 
+device: 'cuda:0'
 batch_size: 64
 num_workers: 10
 dropout: 0.1
@@ -35,6 +35,13 @@ graph_proj_node_dim: 256 # for flare aggreate when we need to project the new fe
 # Prediction head
 use_graph_feat: True
 mlp_dims: [32, 32, 32, 32, 32]
+pred_k_atoms: False
+mlp_k_dims: [32]
+
+# loss
+weight_bce: 1.0
+weight_ce_k: 1.0
+
 
 # Optimizer parameterse
 lr: 0.0001

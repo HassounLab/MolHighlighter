@@ -72,8 +72,7 @@ class NumAtomsMLP(torch.nn.Module):
         super(NumAtomsMLP, self).__init__()
 
         if isinstance(input_feature, MoleculeFeature):
-            assert input_feature.node_features is not None
-            assert input_feature.edge_features is None
+            raise Exception('NumAtomMLP does nto support MoleculeFeature input, provide only graph rep')
 
         self.input_feature = input_feature
         self.hparam = SimpleNamespace(hidden_dims=hidden_dims, dropout=dropout, num_atoms=num_atoms)
@@ -83,18 +82,7 @@ class NumAtomsMLP(torch.nn.Module):
             self.finish_construction()
 
     def forward(self, batch, rep_dict=None):
-        if isinstance(self.input_feature, MoleculeFeature):
-            node_feats = get_from_batch(None, self.input_feature.node_features, rep_dict)
-            graph_feats = get_from_batch(None, self.input_feature.graph_features, rep_dict)
-            
-            if graph_feats is None:
-                x = node_feats
-            else:
-                dgl_batch = batch.ref_mol_batch.dgl_batch
-                graph_feats = graph_feats.repeat_interleave(dgl_batch.batch_num_nodes(), dim=0)
-                x = torch.cat([node_feats, graph_feats], dim=-1)
-        else:
-            x = get_from_batch(None, self.input_feature, rep_dict)
+        x = get_from_batch(None, self.input_feature, rep_dict)
 
         return self.lin(x)
 
@@ -119,7 +107,7 @@ class NumAtomsMLP(torch.nn.Module):
             self.lin.append(torch.nn.Dropout(self.hparam.dropout))
 
         self.lin.append(torch.nn.Linear(layer_sizes[-1], self.hparam.num_atoms+1))
-        self.lin.append(torch.nn.Softmax())
+        self.lin.append(torch.nn.Softmax(dim=-1))
 
         self.finished_construction = True
 

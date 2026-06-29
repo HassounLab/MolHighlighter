@@ -27,6 +27,7 @@ from src.utils.model_loader import ModelLoader
 
 from src.utils.loss import NodeLevelBCELoss
 from src.utils.loss import RCSMSELoss
+from src.utils.loss import MultiClassK
 
 from src.trainer import Trainer
 
@@ -106,7 +107,8 @@ def main(params, args=None):
     log(f_log, 'finished model construction')
 
     loss_dict = {
-        'bce_loss': NodeLevelBCELoss(loss_weight=1.0)
+        'bce_loss': NodeLevelBCELoss(loss_weight=params['weight_bce']),
+        'ce_loss': MulitClassK(loss_weight=params['weight_ce_k']),
         #'rcs_loss': RCSMSELoss(loss_weight=1.0, device=params['device'])
     }
 

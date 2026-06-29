@@ -220,13 +220,23 @@ class Trainer:
         else:
             raise Exception(f'invalid split value: {split}')
 
-        pred = self.model(batch, rep_dict={}).flatten()
+        if self.model.mlp_pred_k_name is None:
+            pred_node_likelihood = self.model(batch, rep_dict={}).flatten()
+        else:
+            pred_node_likelihood, pred_k_likelihood = self.model(batch, rep_dict={}).flatten()
+
         labels = batch.ref_mol_batch.dgl_batch.ndata['label'].flatten()
 
         total_loss = 0
 
         for loss_name in self.loss_dict:
-            curr_loss_value, curr_loss = self.loss_dict[loss_name](batch.ref_mol_batch, pred, labels) 
+            if self.loss_dict[loss_name].LOSS_TYPE == 'node-likelihood'
+                curr_loss_value, curr_loss = self.loss_dict[loss_name](batch.ref_mol_batch, pred_node_likelihood, labels) 
+            elif self.loss_dict[loss_name].LOSS_TYPE == 'k-class'
+                curr_loss_value, curr_loss = self.loss_dict[loss_name](batch.ref_mol_batch, pred_k_likelihood, labels) 
+            else:
+                raise Exception(f'Unknown loss type: {self.loss_dict[loss_name].LOSS_TYPE}')
+
             self.epoch_losses[f'{prefix}{loss_name}'].append(curr_loss_value.item())
 
             total_loss += curr_loss

@@ -18,6 +18,7 @@ from src.model.spec_encoder import JointCrossAttentionFormulaTransformer
 from src.model.spec_encoder import FLARE_FormulaTransformer
 
 from src.model.mcs_predictor import NodeMLPPredictor
+from src.model.mcs_predictor import NumAtomsMLP
 
 from src.data.feature import MoleculeFeature
 from src.data.feature import concat_feature
@@ -400,6 +401,19 @@ class ModelLoader:
 
         return mlp_pred_name
 
+    def get_mlp_pred_k_model(self, input_feature, model_type, spec_mode3l_type, mol_model_type):
+        params = self.params
+
+        mlp_pred_name = 'mlp_pred_k'
+        if model_type in ['mcs', 'flare_aggregate']:
+            self.update_model_dict(mlp_pred_name,
+                                   lambda : NumAtomsMLP(input_feature, hidden_dims=params['mlp_k_dims'], dropout=params['dropout'], num_atoms = TODO)
+            )
+        else:
+            raise Exception(f'Invalid model_type for mlp head: {model_type}')
+
+        return mlp_pred_name
+
 
     def get_model(self, model_type, spec_model_type, mol_model_type):
         """Assemble and return the complete end-to-end pipeline model.
@@ -465,7 +479,17 @@ class ModelLoader:
             mol_enc_name, gnn_rep_feat = self.get_mol_enc_model(gnn_dec_input_feature, model_type, spec_model_type, mol_model_type)
             mlp_pred_name = self.get_mlp_pred_model(gnn_rep_feat, model_type, spec_model_type, mol_model_type)
 
-            model = MCSModel(spec_pipeline_name, mol_enc_name, mlp_pred_name, self.model_dict, joint_spec_rep_feature=joint_spec_rep_feat)
+            if params['pred_k_atoms']:
+                if isinstance(gnn_rep_feat, MoleculeFeature):
+                    gnn_graph_rep_feat = gnn_rep_feat.graph_features
+                else:
+                    raise Exception('Must use "use_graph_feat=True"')
+
+                mlp_pred_k_name = self.get_mlp_pred_k_model(gnn_graph_rep_feat, model_type, spec_model_type, mol_model_type)
+            else:
+                mlp_pred_k_name = None
+
+            model = MCSModel(spec_pipeline_name, mol_enc_name, mlp_pred_name, self.model_dict, joint_spec_rep_feature=joint_spec_rep_feat, mlp_pred_k_name=mlp_pred_k_name)
         elif model_type == 'flare_aggregate':
             node_flare_score_feat = RepresentationFeature('node_flare_score_rep')
             gnn_dec_input_feature = MoleculeFeature(
@@ -478,11 +502,20 @@ class ModelLoader:
             mol_enc_name, gnn_rep_feat = self.get_mol_enc_model(gnn_dec_input_feature, model_type, spec_model_type, mol_model_type)
 
             mlp_pred_name = self.get_mlp_pred_model(gnn_rep_feat, model_type, spec_model_type, mol_model_type)
+            if params['pred_k_atoms']:
+                if isinstance(gnn_rep_feat, MoleculeFeature):
+                    gnn_graph_rep_feat = gnn_rep_feat.graph_features
+                else:
+                    raise Exception('Must use "use_graph_feat=True"')
+
+                mlp_pred_k_name = self.get_mlp_pred_k_model(gnn_graph_rep_feat, model_type, spec_model_type, mol_model_type)
+            else:
+                mlp_pred_k_name = None
 
 
             model = PeakwiseFlareMCSModel(spec_pipeline_name, mol_enc_name, mlp_pred_name, self.model_dict, path_flare_pair_scores=params['flare_pair_scores'],
                                           dim_proj=params['graph_proj_node_dim'], node_flare_score_feat=node_flare_score_feat, device=params['device'],
-                                          spec_flare_enc_name=spec_flare_enc_name, mol_flare_enc_name=mol_flare_enc_name)
+                                          spec_flare_enc_name=spec_flare_enc_name, mol_flare_enc_name=mol_flare_enc_name, mlp_pred_k_name=mlp_pred_k_name)
 
         else:
             raise Exception(f'Invalid model_type {model_type}')

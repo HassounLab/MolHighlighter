@@ -17,6 +17,8 @@ class NodeLevelBCELoss:
         Underlying element-wise BCE criterion.
     """
 
+    LOSS_TYPE = 'node-likelihood'
+
     def __init__(self, loss_weight: float) -> None:
         """Store the loss weight and instantiate the BCE criterion.
 
@@ -78,6 +80,8 @@ class RCSMSELoss:
         Underlying element-wise BCE criterion.
     """
 
+    LOSS_TYPE = 'node-likelihood'
+
     def __init__(self, loss_weight: float, device) -> None:
         """Store the loss weight and instantiate the BCE criterion.
 
@@ -138,3 +142,36 @@ class RCSMSELoss:
         mse_loss = torch.mean(mse_loss)
 
         return mse_loss, mse_loss * self.loss_weight
+
+class MultiClassK:
+
+    LOSS_TYPE = 'k-class'
+
+    def __init__(self, loss_weight):
+        self.ce_loss = CrossEntropyLoss()
+        self.loss_weight = loss_weight
+
+    def __call__(self, ref_mol_batch: Any, pred: torch.Tensor, labels: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """Compute the normalised BCE loss for a batch of molecules.
+
+        Parameters
+        ----------
+        ref_mol_batch : MolBatch
+            Molecule batch exposing a ``dgl_batch`` attribute whose
+            ``batch_num_nodes()`` returns per-molecule node counts.
+        pred : torch.Tensor
+            Flattened model predictions for all atoms, shape
+            ``[T_total_atoms]``.
+        labels : torch.Tensor
+            Flattened ground-truth labels, shape ``[T_total_atoms]``.
+        """
+
+        num_nodes_per_mol = ref_mol_batch.dgl_batch.batch_num_nodes()
+        last_i = cumsum(sizes, dim=0)-1
+        cum_k = cumsum(x, dim=0)[last_i]
+        gt_k = cum_k
+        gt_k[1:] = gt_k[1:] - gt_k[:-1]
+
+        ce_loss = self.ce_loss( torch.log(pred + 1e-8), gt_k-1 )
+
+        return ce_loss, ce_loss * self.loss_weight

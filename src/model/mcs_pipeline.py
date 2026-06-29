@@ -163,7 +163,7 @@ class JointSpectraPipeline(torch.nn.Module): # runs a pair of spectra through a 
 
 class MCSModel(torch.nn.Module):
 
-    def __init__(self, spec_pipeline_name, mol_enc_name, mlp_pred_name, model_dict, joint_spec_rep_feature):
+    def __init__(self, spec_pipeline_name, mol_enc_name, mlp_pred_name, model_dict, joint_spec_rep_feature, mlp_pred_k_name=None):
         super(MCSModel, self).__init__()
 
         self.spec_pipeline_name = spec_pipeline_name
@@ -173,9 +173,13 @@ class MCSModel(torch.nn.Module):
         self.joint_spec_rep_feature = joint_spec_rep_feature
         joint_spec_rep_feature.dim = model_dict[spec_pipeline_name].pred_feature.feat_list[0].get_dim() * 2
 
+        self.mlp_pred_k_name = mlp_pred_k_name
+
         self.model_dict[self.spec_pipeline_name].finish_construction()
         self.model_dict[self.mol_enc_name].finish_construction()
         self.model_dict[self.mlp_pred_name].finish_construction()
+        if mlp_pred_k_name is not None:
+            self.model_dict[self.mlp_pred_k_name].finish_construction()
 
     def forward(self, batch, rep_dict=None):
 
@@ -186,9 +190,14 @@ class MCSModel(torch.nn.Module):
         rep_dict[self.joint_spec_rep_feature.name] = delta_rep
 
         self.model_dict[self.mol_enc_name](batch.ref_mol_batch, rep_dict=rep_dict)
-        node_liklihood = self.model_dict[self.mlp_pred_name](batch, rep_dict=rep_dict)
+        node_likelihood = self.model_dict[self.mlp_pred_name](batch, rep_dict=rep_dict)
 
-        return node_liklihood
+        if self.mlp_pred_k_name is not None:
+            k_likelihood = self.model_dict[self.mlp_pred_k_name](batch, rep_dict=rep_dict)
+
+            return node_likelihood, k_likelihood
+        else:
+            return node_likelihood
 
 class AbstractFlareMCSModel(torch.nn.Module):
     PAD = -1
@@ -328,7 +337,7 @@ class PeakwiseFlareMCSModel(AbstractFlareMCSModel):
 
     PAD = -1
 
-    def __init__(self, spec_pipeline_name, mol_enc_name, mlp_pred_name, model_dict, path_flare_pair_scores, dim_proj, node_flare_score_feat, device, spec_flare_enc_name=None, mol_flare_enc_name=None, peak_mol_enc_name=None, score_dim=78):
+    def __init__(self, spec_pipeline_name, mol_enc_name, mlp_pred_name, model_dict, path_flare_pair_scores, dim_proj, node_flare_score_feat, device, spec_flare_enc_name=None, mol_flare_enc_name=None, peak_mol_enc_name=None, score_dim=78, mlp_pred_k_name=None):
         super(PeakwiseFlareMCSModel, self).__init__(path_flare_pair_scores, model_dict, device, spec_flare_enc_name=spec_flare_enc_name, mol_flare_enc_name=mol_flare_enc_name, peak_mol_enc_name=peak_mol_enc_name, score_dim=score_dim)
         
         self.spec_pipeline_name = spec_pipeline_name
@@ -336,6 +345,8 @@ class PeakwiseFlareMCSModel(AbstractFlareMCSModel):
         self.mlp_pred_name = mlp_pred_name
         self.spec_flare_enc_name = spec_flare_enc_name
         self.mol_flare_enc_name = mol_flare_enc_name
+
+        self.mlp_pred_k_name = mlp_pred_k_name
 
         self.model_dict = model_dict
 
@@ -352,6 +363,10 @@ class PeakwiseFlareMCSModel(AbstractFlareMCSModel):
         if self.spec_flare_enc_name is not None:
             self.model_dict[self.spec_flare_enc_name].finish_construction()
             self.model_dict[self.mol_flare_enc_name].finish_construction()
+
+        if mlp_pred_k_name is not None:
+            self.model_dict[self.mlp_pred_k_name].finish_construction()
+        
 
     def get_weighted_sum(self, batch_flare_scores, spec_rep, atom_counts):
         # spec_rep : B_batch x N_peaks x D_dim
@@ -396,6 +411,10 @@ class PeakwiseFlareMCSModel(AbstractFlareMCSModel):
         rep_dict[self.node_flare_score_feat.name] = atom_rep
         
         self.model_dict[self.mol_enc_name](batch.ref_mol_batch, rep_dict)
-        node_liklihood = self.model_dict[self.mlp_pred_name](batch, rep_dict)
+        node_likelihood = self.model_dict[self.mlp_pred_name](batch, rep_dict)
 
-        return node_liklihood
+        if self.mlp_pred_k_name is not None:
+            k_likelihood = self.model_dict[self.mlp_pred_k_name](batch, rep_dict=rep_dict)
+            return node_likelihood, k_likelihood
+        else:
+            return node_likelihood
