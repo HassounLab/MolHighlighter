@@ -305,7 +305,6 @@ def run_dreams():
     with open('ms2deepscore_dreams_emb.pkl', 'wb') as f:
         pickle.dump(spec_to_rep, f)
 
-
 # 3 flags, for each meaningful stage
 
 parser = argparse.ArgumentParser(formatter_class=argparse.ArgumentDefaultsHelpFormatter)

@@ -162,6 +162,7 @@ class JointSpectraPipeline(torch.nn.Module): # runs a pair of spectra through a 
         return self.finished_construction
 
 class MCSModel(torch.nn.Module):
+    PRED_NODE = True
 
     def __init__(self, spec_pipeline_name, mol_enc_name, mlp_pred_name, model_dict, joint_spec_rep_feature, mlp_pred_k_name=None):
         super(MCSModel, self).__init__()
@@ -330,6 +331,7 @@ class AbstractFlareMCSModel(torch.nn.Module):
         
 
 class PeakwiseFlareMCSModel(AbstractFlareMCSModel):
+    PRED_NODE = True
     # get spec_id and smiles -> get all atom representations   
     # calculate weighted sums and then concat into all the graphs
 
@@ -358,15 +360,13 @@ class PeakwiseFlareMCSModel(AbstractFlareMCSModel):
 
         self.model_dict[self.spec_pipeline_name].finish_construction()
         self.model_dict[self.mol_enc_name].finish_construction()
+        if mlp_pred_k_name is not None:
+            self.model_dict[self.mlp_pred_k_name].finish_construction()
         self.model_dict[self.mlp_pred_name].finish_construction()
 
         if self.spec_flare_enc_name is not None:
             self.model_dict[self.spec_flare_enc_name].finish_construction()
             self.model_dict[self.mol_flare_enc_name].finish_construction()
-
-        if mlp_pred_k_name is not None:
-            self.model_dict[self.mlp_pred_k_name].finish_construction()
-        
 
     def get_weighted_sum(self, batch_flare_scores, spec_rep, atom_counts):
         # spec_rep : B_batch x N_peaks x D_dim
@@ -411,10 +411,95 @@ class PeakwiseFlareMCSModel(AbstractFlareMCSModel):
         rep_dict[self.node_flare_score_feat.name] = atom_rep
         
         self.model_dict[self.mol_enc_name](batch.ref_mol_batch, rep_dict)
+        if self.mlp_pred_k_name is not None:
+            k_likelihood = self.model_dict[self.mlp_pred_k_name](batch, rep_dict=rep_dict)
+
         node_likelihood = self.model_dict[self.mlp_pred_name](batch, rep_dict)
 
         if self.mlp_pred_k_name is not None:
-            k_likelihood = self.model_dict[self.mlp_pred_k_name](batch, rep_dict=rep_dict)
             return node_likelihood, k_likelihood
         else:
             return node_likelihood
+
+class PeakwiseFlareMCSFreezeModel(PeakwiseFlareMCSModel):
+    PRED_NODE = False
+
+    def __init__(self, spec_pipeline_name, mol_enc_name, mlp_pred_name, model_dict, path_flare_pair_scores, dim_proj, node_flare_score_feat, device, spec_flare_enc_name=None, mol_flare_enc_name=None, peak_mol_enc_name=None, score_dim=78, mlp_pred_k_name=None):
+        super(PeakwiseFlareMCSFreezeModel, self).__init__(spec_pipeline_name, mol_enc_name, mlp_pred_name, model_dict, path_flare_pair_scores, dim_proj, node_flare_score_feat, device, spec_flare_enc_name, mol_flare_enc_name, peak_mol_enc_name, score_dim, mlp_pred_k_name)
+
+        self.frozen_reps = {}
+
+        self.graph_rep_name = self.model_dict[self.mlp_pred_k_name].input_feature.name
+
+        for curr_model in [
+            self.model_dict[self.spec_pipeline_name],
+            self.model_dict[self.mol_enc_name],
+            self.model_dict[self.mlp_pred_name],
+            self.model_dict[self.spec_flare_enc_name],
+            self.model_dict[self.mol_flare_enc_name]
+        ]:
+            for param in curr_model.parameters():
+                param.requires_grad = False
+
+    def forward(self, batch, rep_dict=None):
+        smile_list = batch.ref_mol_batch.smiles        
+
+        query_spec_ids = batch.query_spec_batch.spec_id
+        ref_spec_ids = batch.ref_spec_batch.spec_id
+
+        """
+        for curr_model in [
+            self.model_dict[self.spec_pipeline_name],
+            self.model_dict[self.mol_enc_name],
+            self.model_dict[self.mlp_pred_name],
+            self.model_dict[self.spec_flare_enc_name],
+            self.model_dict[self.mol_flare_enc_name]
+        ]:
+            curr_model.eval()
+        """
+
+        if False: # np.all([(ref_spec_ids[i], query_spec_ids[i]) in self.frozen_reps for i in range(len(ref_spec_ids))]):
+            print('entered')
+            reps = torch.cat([self.frozen_reps[(i,j)] for i,j in zip(ref_spec_ids, query_spec_ids)], dim=0)
+        else:
+            if self.spec_flare_enc_name is None and self.mol_flare_enc_name is None:
+                query_batch_flare_scores, peak_counts, atom_counts = self.get_batch_flare_scores_from_file(query_spec_ids, smile_list)
+                ref_batch_flare_scores, peak_counts, atom_counts = self.get_batch_flare_scores_from_file(ref_spec_ids, smile_list)
+            else:
+                query_batch_flare_scores, peak_counts, atom_counts, _, flare_mol_rep_padded = self.get_batch_flare_scores_from_model(batch.query_spec_batch, batch.ref_mol_batch, rep_dict=rep_dict)
+                ref_batch_flare_scores, peak_counts, atom_counts, _, _ = self.get_batch_flare_scores_from_model(batch.ref_spec_batch, batch.ref_mol_batch, mol_rep_padded=flare_mol_rep_padded, rep_dict=rep_dict)
+
+            query_spec_rep, ref_spec_rep = self.model_dict[self.spec_pipeline_name](batch, rep_dict)
+
+            query_batch_flare_scores = self.norm_batch_flare_scores_prob(query_batch_flare_scores, peak_counts)
+            ref_batch_flare_scores = self.norm_batch_flare_scores_prob(ref_batch_flare_scores, peak_counts)
+
+            atom_rep_with_query_emb = self.get_weighted_sum(query_batch_flare_scores, query_spec_rep, atom_counts)
+            atom_rep_with_ref_emb = self.get_weighted_sum(ref_batch_flare_scores, ref_spec_rep, atom_counts)
+
+            atom_rep = torch.cat([atom_rep_with_query_emb, atom_rep_with_ref_emb], dim=1)
+            atom_rep = self.proj(atom_rep)
+
+            rep_dict[self.node_flare_score_feat.name] = atom_rep
+            
+            self.model_dict[self.mol_enc_name](batch.ref_mol_batch, rep_dict)
+
+            reps = rep_dict[self.graph_rep_name]
+            node_likelihood = self.model_dict[self.mlp_pred_name](batch, rep_dict)
+            
+            for i,(curr_ref_spec_id, curr_query_spec_id) in enumerate(zip(ref_spec_ids, query_spec_ids)):
+                self.frozen_reps[(curr_ref_spec_id, curr_query_spec_id)] = rep_dict[self.graph_rep_name][i].unsqueeze(0).detach()
+
+        reps = reps.detach()
+
+        rep_dict[self.graph_rep_name] = reps
+        k_likelihood = self.model_dict[self.mlp_pred_k_name](batch, rep_dict=rep_dict)
+
+        return k_likelihood
+
+    
+
+
+        
+
+        

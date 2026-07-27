@@ -68,11 +68,15 @@ class NodeMLPPredictor(torch.nn.Module):
         return self.finished_construction
 
 class NumAtomsMLP(torch.nn.Module):
-    def __init__(self, input_feature, hidden_dims, dropout, num_atoms):
+    def __init__(self, input_feature, hidden_dims, dropout, num_atoms, pred_feature=None):
         super(NumAtomsMLP, self).__init__()
 
         if isinstance(input_feature, MoleculeFeature):
             raise Exception('NumAtomMLP does nto support MoleculeFeature input, provide only graph rep')
+
+        if pred_feature is not None:
+            pred_feature.dim = num_atoms
+        self.pred_feature = pred_feature
 
         self.input_feature = input_feature
         self.hparam = SimpleNamespace(hidden_dims=hidden_dims, dropout=dropout, num_atoms=num_atoms)
@@ -83,20 +87,18 @@ class NumAtomsMLP(torch.nn.Module):
 
     def forward(self, batch, rep_dict=None):
         x = get_from_batch(None, self.input_feature, rep_dict)
+        out = self.lin(x)
 
-        return self.lin(x)
+        if self.pred_feature is not None:
+            rep_dict[self.pred_feature.name] = out
+
+        return out
 
     def finish_construction(self):
         if self.finished_construction:
             return
 
-        if isinstance(self.input_feature, MoleculeFeature):
-            in_dim = 0
-            for feat in [self.input_feature.node_features, self.input_feature.graph_features]:
-                if feat is not None:
-                    in_dim += feat.get_dim()
-        else:
-            in_dim = self.input_feature.get_dim()
+        in_dim = self.input_feature.get_dim()
 
         layer_sizes = [in_dim] + self.hparam.hidden_dims
 
@@ -106,8 +108,7 @@ class NumAtomsMLP(torch.nn.Module):
             self.lin.append(torch.nn.ReLU())
             self.lin.append(torch.nn.Dropout(self.hparam.dropout))
 
-        self.lin.append(torch.nn.Linear(layer_sizes[-1], self.hparam.num_atoms+1))
-        self.lin.append(torch.nn.Softmax(dim=-1))
+        self.lin.append(torch.nn.Linear(layer_sizes[-1], self.hparam.num_atoms))
 
         self.finished_construction = True
 

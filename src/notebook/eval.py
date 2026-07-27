@@ -23,7 +23,7 @@ class Evaluation:
         idx_list = [list(e) for e in mol.GetSubstructMatches(smarts)]
         return idx_list
 
-    def run_eval_multiprocess(self, num_workers, eval_fn, path_pred=None, pred_dict=None, pred_pos=True, init_fn=None, pair_init_fn=None, skip_all_true=True, **kwargs):
+    def run_eval_multiprocess(self, num_workers, eval_fn, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, pred_pos=True, init_fn=None, pair_init_fn=None, skip_all_true=True, **kwargs):
         with open(self.path_mcs_pairs, 'rb') as f:
             mcs_pairs = pickle.load(f)
         with open(self.path_mol_pair_spec_list, 'rb') as f:
@@ -32,6 +32,11 @@ class Evaluation:
         if pred_dict is None:
             with open(path_pred, 'rb') as f:
                 pred_dict = pickle.load(f)
+
+        if pred_dict_k is None and path_pred_k is not None:
+            with open(path_pred_k, 'rb') as f:
+                pred_dict_k = pickle.load(f)
+            
         
         spec_to_smile = {}
         
@@ -54,8 +59,13 @@ class Evaluation:
         for smile1, spec1, spec2 in tqdm.tqdm(pred_dict):
             smile2 = spec_to_smile[spec2]
             curr_pred = pred_dict[(smile1, spec1, spec2)]
+
+            if pred_dict_k is not None:
+                curr_pred_k = pred_dict_k[(smile1, spec1, spec2)]
+            else:
+                curr_pred_k = None
             
-            input_queue.put((smile1, smile2, spec1, spec2, curr_pred))
+            input_queue.put((smile1, smile2, spec1, spec2, curr_pred, curr_pred_k))
 
         for i in range(num_workers):
             input_queue.put(None)
@@ -100,7 +110,7 @@ class Evaluation:
             if item is None:
                 break
 
-            smile1, smile2, spec1, spec2, curr_pred = item
+            smile1, smile2, spec1, spec2, curr_pred, curr_pred_k = item
 
             mol = Chem.MolFromSmiles(smile1)
             #smile2 = spec_to_smile[spec2]
@@ -119,7 +129,7 @@ class Evaluation:
                 extra_param = {}
 
             if pair_init_fn is not None:
-                extra_param = extra_param | pair_init_fn(smile1, smile2, spec1, spec2, idx_list, curr_pred, **extra_param)
+                extra_param = extra_param | pair_init_fn(smile1, smile2, spec1, spec2, idx_list, curr_pred, curr_pred_k, **extra_param)
 
             curr_score_list = []
             for curr_idx in idx_list:
@@ -129,21 +139,23 @@ class Evaluation:
                     continue
 
                 if pred_pos:
-                    curr_score = eval_fn(gt_vec, curr_pred, mol, **extra_param)
+                    curr_score = eval_fn(gt_vec, curr_pred, curr_pred_k, mol, **extra_param)
                     #curr_bce = log_loss(gt_vec, curr_pred)
                 else:
-                    curr_score = eval_fn(~gt_vec, 1-curr_pred, mol, **extra_param)
+                    if curr_pred_k is not None:
+                        raise Exception('curr_pred_k not supported with negative mode')
+                    curr_score = eval_fn(~gt_vec, 1-curr_pred, curr_pred_k, mol, **extra_param)
                     #curr_bce = log_loss(~gt_vec, 1-curr_pred)
 
                 curr_score_list.append(curr_score)
 
             output_queue.put((smile1, spec1, spec2, curr_score_list))
 
-    def _bce_eval(self, gt, pred, ref_mol): 
+    def _bce_eval(self, gt, pred, pred_k, ref_mol): 
         return log_loss(gt, pred)
 
-    def get_bce2(self, num_workers, path_pred=None, pred_dict=None, pred_pos=True):
-        result_dict = self.run_eval_multiprocess(num_workers, self._bce_eval, path_pred=path_pred, pred_dict=pred_dict, pred_pos=pred_pos)
+    def get_bce2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, pred_pos=True):
+        result_dict = self.run_eval_multiprocess(num_workers, self._bce_eval, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=pred_pos)
         id_list = []
         bce_list = []
 
@@ -154,72 +166,11 @@ class Evaluation:
 
         return bce_list, id_list
 
-    def get_bce(self, path_pred=None, pred_dict=None, pred_pos=True):
-        with open(self.path_mcs_pairs, 'rb') as f:
-            mcs_pairs = pickle.load(f)
-        with open(self.path_mol_pair_spec_list, 'rb') as f:
-            mol_pair_spec_list = pickle.load(f)
-
-        if pred_dict is None:
-            with open(path_pred, 'rb') as f:
-                pred_dict = pickle.load(f)
-        
-        spec_to_smile = {}
-        
-        for smile1, smile2 in mol_pair_spec_list:
-            for spec1, spec2 in mol_pair_spec_list[(smile1, smile2)]:
-                spec_to_smile[spec1] = smile1
-                spec_to_smile[spec2] = smile2
-
-        bce_list = []
-        ids = []
-
-        for smile1, spec1, spec2 in tqdm.tqdm(pred_dict):
-            mol = Chem.MolFromSmiles(smile1)
-            inchi = Chem.MolToInchi(mol)
-            #mol = Chem.MolFromInchi(inchi)
-        
-            smile2 = spec_to_smile[spec2]
-        
-            if (smile1, smile2) not in mcs_pairs and (smile2, smile1) not in mcs_pairs:
-                continue
-            elif (smile1, smile2) not in mcs_pairs:
-                smarts = mcs_pairs[(smile2, smile1)][0]
-            else:
-                smarts = mcs_pairs[(smile1, smile2)][0]
-
-            idx_list = self.get_mcs_idx(smile1, smarts)
-            #smarts = Chem.MolFromSmarts(smarts)
-            #idx_list = mol.GetSubstructMatches(smarts)
-            
-            curr_pred = pred_dict[(smile1, spec1, spec2)]
-        
-            curr_bce_list = []
-            for curr_idx in idx_list:
-                gt_vec = np.zeros(curr_pred.shape[0]).astype(bool)
-                gt_vec[list(curr_idx)] = True
-                if np.all(gt_vec):
-                    continue
-
-                if pred_pos:
-                    curr_bce = log_loss(gt_vec, curr_pred)
-                else:
-                    curr_bce = log_loss(~gt_vec, 1-curr_pred)
-                curr_bce_list.append(curr_bce)
-
-            if len(curr_bce_list) == 0:
-                continue
-
-            bce_list.append(np.mean(curr_bce_list))
-            ids.append((smile1, spec1, spec2))
-
-        return bce_list, ids
-
-    def _ap_atomic_eval(self, gt, pred, ref_mol): 
+    def _ap_atomic_eval(self, gt, pred, pred_k, ref_mol): 
         return APS(gt, pred)
 
-    def get_ap_atomic2(self, num_workers, path_pred=None, pred_dict=None, pred_pos=True):
-        result_dict = self.run_eval_multiprocess(num_workers, self._ap_atomic_eval, path_pred=path_pred, pred_dict=pred_dict, pred_pos=pred_pos)
+    def get_ap_atomic2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, pred_pos=True):
+        result_dict = self.run_eval_multiprocess(num_workers, self._ap_atomic_eval, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=pred_pos)
         id_list = []
         bce_list = []
 
@@ -230,69 +181,7 @@ class Evaluation:
 
         return bce_list, id_list
 
-    def get_ap_atomic(self, path_pred=None, pred_dict=None, pred_pos=True):
-        with open(self.path_mcs_pairs, 'rb') as f:
-            mcs_pairs = pickle.load(f)
-        with open(self.path_mol_pair_spec_list, 'rb') as f:
-            mol_pair_spec_list = pickle.load(f)
-
-        if pred_dict is None:
-            with open(path_pred, 'rb') as f:
-                pred_dict = pickle.load(f)
-        
-        spec_to_smile = {}
-        
-        for smile1, smile2 in mol_pair_spec_list:
-            for spec1, spec2 in mol_pair_spec_list[(smile1, smile2)]:
-                spec_to_smile[spec1] = smile1
-                spec_to_smile[spec2] = smile2
-
-        ap_list = []
-        ids = []
-
-        for smile1, spec1, spec2 in tqdm.tqdm(pred_dict):
-            mol = Chem.MolFromSmiles(smile1)
-            inchi = Chem.MolToInchi(mol)
-            #mol = Chem.MolFromInchi(inchi)
-        
-            smile2 = spec_to_smile[spec2]
-        
-            if (smile1, smile2) not in mcs_pairs and (smile2, smile1) not in mcs_pairs:
-                continue
-            elif (smile1, smile2) not in mcs_pairs:
-                smarts = mcs_pairs[(smile2, smile1)][0]
-            else:
-                smarts = mcs_pairs[(smile1, smile2)][0]
-
-            idx_list = self.get_mcs_idx(smile1, smarts)
-            #smarts = Chem.MolFromSmarts(smarts)
-            #idx_list = mol.GetSubstructMatches(smarts)
-        
-            
-            curr_pred = pred_dict[(smile1, spec1, spec2)]
-        
-            curr_ap_list = []
-            for curr_idx in idx_list:
-                gt_vec = np.zeros(curr_pred.shape[0]).astype(bool)
-                gt_vec[list(curr_idx)] = True
-                if np.all(gt_vec):
-                    continue
-
-                if pred_pos:
-                    curr_ap = APS(gt_vec, curr_pred)
-                else:
-                    curr_ap = APS(~gt_vec, 1-curr_pred)
-                curr_ap_list.append(curr_ap)
-
-            if len(curr_ap_list) == 0:
-                    continue
-
-            ap_list.append(np.mean(curr_ap_list))
-            ids.append((smile1, spec1, spec2))
-
-        return ap_list, ids
-
-    def _precision_atomic_eval(self, gt, pred, ref_mol): 
+    def _precision_atomic_eval(self, gt, pred, pred_k, ref_mol): 
         num_gt_atom = np.sum(gt)
 
         top_pred_idx = np.argsort(pred)[::-1][:num_gt_atom]
@@ -302,8 +191,120 @@ class Evaluation:
         curr_prec = len(set(gt_idx) & set(top_pred_idx))/len(gt_idx)
         return curr_prec
 
-    def get_precision_atomic2(self, num_workers, path_pred=None, pred_dict=None, pred_pos=True):
-        result_dict = self.run_eval_multiprocess(num_workers, self._precision_atomic_eval, path_pred=path_pred, pred_dict=pred_dict, pred_pos=pred_pos)
+    def create_fn_by_thr(self, fn, thr):
+        def my_fn(gt, pred, pred_k, ref_mol):
+            return fn(gt, pred, pred_k, ref_mol, thr=thr)
+
+        return my_fn
+
+    def get_precision_atomic2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, pred_pos=True):
+        result_dict = self.run_eval_multiprocess(num_workers, self._precision_atomic_eval, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=pred_pos)
+        id_list = []
+        bce_list = []
+
+        for smile1, spec1, spec2 in result_dict:
+            id_list.append((smile1, spec1, spec2))
+            curr_result = result_dict[(smile1, spec1, spec2)]
+            bce_list.append(np.max(curr_result))
+
+        return bce_list, id_list
+
+    def _precision_atomic_k_eval(self, gt, pred, pred_k, ref_mol, thr=None):
+        if thr is None: 
+            num_pred_atom = np.argmax(pred_k) + 1
+        else:
+            num_pred_atom = np.sum(pred >= thr).astype(int)
+
+        top_pred_idx = np.argsort(pred)[::-1][:num_pred_atom]
+        gt_idx = list(np.where(gt)[0])
+        
+        if num_pred_atom == 0:
+            return 0
+            
+        curr_prec = len(set(gt_idx) & set(top_pred_idx))/num_pred_atom
+        return curr_prec
+
+    def get_precision_atomic_k2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, pred_pos=True, thr=None):
+        worker_fn = self.create_fn_by_thr(self._precision_atomic_k_eval, thr)
+        result_dict = self.run_eval_multiprocess(num_workers, worker_fn, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=pred_pos)
+        id_list = []
+        bce_list = []
+
+        for smile1, spec1, spec2 in result_dict:
+            id_list.append((smile1, spec1, spec2))
+            curr_result = result_dict[(smile1, spec1, spec2)]
+            bce_list.append(np.max(curr_result))
+
+        return bce_list, id_list
+
+    def _precision_atomic_k_eval(self, gt, pred, pred_k, ref_mol, thr=None):
+        if thr is None: 
+            num_pred_atom = np.argmax(pred_k) + 1
+        else:
+            num_pred_atom = np.sum(pred >= thr).astype(int)
+
+        top_pred_idx = np.argsort(pred)[::-1][:num_pred_atom]
+        gt_idx = list(np.where(gt)[0])
+        
+        if num_pred_atom == 0:
+            return 0
+            
+        curr_prec = len(set(gt_idx) & set(top_pred_idx))/num_pred_atom
+        return curr_prec
+
+    def get_precision_atomic_k2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, pred_pos=True, thr=None):
+        worker_fn = self.create_fn_by_thr(self._precision_atomic_k_eval, thr)
+        result_dict = self.run_eval_multiprocess(num_workers, worker_fn, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=pred_pos)
+        id_list = []
+        bce_list = []
+
+        for smile1, spec1, spec2 in result_dict:
+            id_list.append((smile1, spec1, spec2))
+            curr_result = result_dict[(smile1, spec1, spec2)]
+            bce_list.append(np.max(curr_result))
+
+        return bce_list, id_list
+
+    def _recall_atomic_k_eval(self, gt, pred, pred_k, ref_mol, thr=None):
+        if thr is None: 
+            num_pred_atom = np.argmax(pred_k) + 1
+        else:
+            num_pred_atom = np.sum(pred >= thr).astype(int)
+
+        top_pred_idx = np.argsort(pred)[::-1][:num_pred_atom]
+        gt_idx = list(np.where(gt)[0])
+        
+        if num_pred_atom == 0:
+            return 0
+            
+        curr_prec = len(set(gt_idx) & set(top_pred_idx))/len(gt_idx)
+        return curr_prec
+
+    def get_recall_atomic_k2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, pred_pos=True, thr=None):
+        worker_fn = self.create_fn_by_thr(self._recall_atomic_k_eval, thr)
+        result_dict = self.run_eval_multiprocess(num_workers, worker_fn, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=pred_pos)
+        id_list = []
+        bce_list = []
+
+        for smile1, spec1, spec2 in result_dict:
+            id_list.append((smile1, spec1, spec2))
+            curr_result = result_dict[(smile1, spec1, spec2)]
+            bce_list.append(np.max(curr_result))
+
+        return bce_list, id_list
+
+    def _acc_k_eval(self, gt, pred, pred_k, ref_mol, thr=None):
+        num_gt_atom = np.sum(gt)
+        if thr is None: 
+            num_pred_atom = np.argmax(pred_k) + 1
+        else:
+            num_pred_atom = np.sum(pred >= thr).astype(int)
+
+        return np.sum(num_pred_atom == num_gt_atom)
+
+    def get_acc_k2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, pred_pos=True, thr=None):
+        worker_fn = self.create_fn_by_thr(self._acc_k_eval, thr)
+        result_dict = self.run_eval_multiprocess(num_workers, worker_fn, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=pred_pos)
         id_list = []
         bce_list = []
 
@@ -314,77 +315,11 @@ class Evaluation:
 
         return bce_list, id_list
         
-
-    def get_precision_atomic(self, path_pred=None, pred_dict=None, pred_pos=True):
-        with open(self.path_mcs_pairs, 'rb') as f:
-            mcs_pairs = pickle.load(f)
-        with open(self.path_mol_pair_spec_list, 'rb') as f:
-            mol_pair_spec_list = pickle.load(f)
-        if pred_dict is None:
-            with open(path_pred, 'rb') as f:
-                pred_dict = pickle.load(f)
-        
-        spec_to_smile = {}
-        
-        for smile1, smile2 in mol_pair_spec_list:
-            for spec1, spec2 in mol_pair_spec_list[(smile1, smile2)]:
-                spec_to_smile[spec1] = smile1
-                spec_to_smile[spec2] = smile2
-
-        prec_list = []
-        ids = []
-
-        for smile1, spec1, spec2 in tqdm.tqdm(pred_dict):
-            mol = Chem.MolFromSmiles(smile1)
-            inchi = Chem.MolToInchi(mol)
-            #mol = Chem.MolFromInchi(inchi)
-        
-            smile2 = spec_to_smile[spec2]
-        
-            if (smile1, smile2) not in mcs_pairs and (smile2, smile1) not in mcs_pairs:
-                continue
-            elif (smile1, smile2) not in mcs_pairs:
-                smarts = mcs_pairs[(smile2, smile1)][0]
-            else:
-                smarts = mcs_pairs[(smile1, smile2)][0]
-
-            idx_list = self.get_mcs_idx(smile1, smarts)
-        
-            #smarts = Chem.MolFromSmarts(smarts)
-            #idx_list = mol.GetSubstructMatches(smarts)
-            
-            curr_pred = pred_dict[(smile1, spec1, spec2)]
-        
-            curr_prec_list = []
-            for curr_idx in idx_list:
-                gt_vec = np.zeros(curr_pred.shape[0]).astype(bool)
-                gt_vec[list(curr_idx)] = True
-                if np.all(gt_vec):
-                    continue
-
-                if pred_pos:
-                    top_pred_idx = np.argsort(curr_pred)[::-1][:len(curr_idx)]
-                else:
-                    curr_idx = [i for i in range(len(gt_vec)) if i not in curr_idx]
-                    top_pred_idx = np.argsort(curr_pred)[:len(curr_idx)]
-            
-                curr_prec = len(set(curr_idx) & set(top_pred_idx))/len(curr_idx)
-                curr_prec_list.append(curr_prec)
-
-
-            if len(curr_prec_list) == 0:
-                    continue
-
-            prec_list.append(np.mean(curr_prec_list))
-            ids.append((smile1, spec1, spec2))
-
-        return prec_list, ids
-
-    def _percent_perfect_eval(self, gt, pred, ref_mol): 
+    def _percent_perfect_eval(self, gt, pred, pred_k, ref_mol): 
         return float( np.all(np.min(pred[gt]) > np.max(pred[~gt]) ) )
 
-    def percent_perfect_rank2(self, num_workers, path_pred=None, pred_dict=None):
-        result_dict = self.run_eval_multiprocess(num_workers, self._percent_perfect_eval, path_pred=path_pred, pred_dict=pred_dict, pred_pos=True)
+    def percent_perfect_rank2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None):
+        result_dict = self.run_eval_multiprocess(num_workers, self._percent_perfect_eval, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=True)
         id_list = []
         bce_list = []
 
@@ -395,417 +330,81 @@ class Evaluation:
 
         return bce_list, id_list
 
-    def percent_perfect_rank(self, path_pred=None, pred_dict=None, pred_pos=True):
-        with open(self.path_mcs_pairs, 'rb') as f:
-            mcs_pairs = pickle.load(f)
-        with open(self.path_mol_pair_spec_list, 'rb') as f:
-            mol_pair_spec_list = pickle.load(f)
-        if pred_dict is None:
-            with open(path_pred, 'rb') as f:
-                pred_dict = pickle.load(f)
+    def _full_acc_k_eval(self, gt, pred, pred_k, ref_mol, thr=None):
+        if thr is None: 
+            num_pred_atom = np.argmax(pred_k) + 1
+        else:
+            num_pred_atom = np.sum(pred >= thr).astype(int)
 
-        spec_to_smile = {}
-        
-        for smile1, smile2 in mol_pair_spec_list:
-            for spec1, spec2 in mol_pair_spec_list[(smile1, smile2)]:
-                spec_to_smile[spec1] = smile1
-                spec_to_smile[spec2] = smile2
-
-        acc = []
-
-        for smile1, spec1, spec2 in tqdm.tqdm(pred_dict):
-            mol = Chem.MolFromSmiles(smile1)
-
-            smile2 = spec_to_smile[spec2]
-
-            if (smile1, smile2) not in mcs_pairs and (smile2, smile1) not in mcs_pairs:
-                continue
-            elif (smile1, smile2) not in mcs_pairs:
-                smarts = mcs_pairs[(smile2, smile1)][0]
-            else:
-                smarts = mcs_pairs[(smile1, smile2)][0]
-
-            idx_list = self.get_mcs_idx(smile1, smarts)
+        num_gt_atom = np.sum(gt)
             
-            #smarts = Chem.MolFromSmarts(smarts)
-            #idx_list = mol.GetSubstructMatches(smarts)
+        pred_idx = np.argsort(pred)[::-1][:num_pred_atom]
 
-            curr_pred = pred_dict[(smile1, spec1, spec2)]
+        return np.sum(num_pred_atom == num_gt_atom and np.sum(gt[pred_idx]) == num_gt_atom)
 
-            if not pred_pos:
-                curr_pred = 1-curr_pred
-
-            curr_acc_align = []
-            for curr_idx in idx_list:
-                gt_vec = np.zeros(curr_pred.shape[0]).astype(bool)
-                gt_vec[list(curr_idx)] = True
-                if np.all(gt_vec):
-                    continue
-                
-                if not pred_pos:
-                    gt_vec = ~gt_vec
-
-                curr_acc = float( np.all(np.min(curr_pred[gt_vec]) > np.max(curr_pred[~gt_vec]) ) ) 
-                curr_acc_align.append(curr_acc)
-
-            if len(curr_acc_align) == 0:
-                continue
-
-            acc.append(np.mean(curr_acc_align))
-
-        return np.mean(acc)
-
-    """
-    def _atomic_iou_by_thr_eval(self, gt, pred): 
-        pred_bin = curr_pred.reshape((-1, 1)) >= thr.reshape((1, -1))
         
-        intersection = np.sum(pred_bin & (gt_vec.reshape((-1, 1))), axis=0)
-        union = np.sum(pred_bin | (gt_vec.reshape((-1, 1))), axis=0)
-
-        return (intersection/union).reshape((1, -1))
-
-    def atomic_iou_by_thr2(self, num_workers, path_pred=None, pred_dict=None, pred_pos=True):
-        result_dict = self.run_eval_multiprocess(num_workers, self._atomic_iou_by_thr_eval, path_pred=path_pred, pred_dict=pred_dict, pred_pos=pred_pos)
+    def full_acc_k2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, thr=None):
+        worker_fn = self.create_fn_by_thr(self._full_acc_k_eval, thr)
+        result_dict = self.run_eval_multiprocess(num_workers, worker_fn, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=True)
         id_list = []
-        iou_list = []
+        bce_list = []
 
         for smile1, spec1, spec2 in result_dict:
             id_list.append((smile1, spec1, spec2))
             curr_result = result_dict[(smile1, spec1, spec2)]
+            bce_list.append(np.max(curr_result))
 
-            curr_iou_list = np.vstack(curr_result)
-            iou_list.append( np.mean(curr_iou_list, axis=0).reshape((1, -1)))
+        return bce_list, id_list
 
-        iou_list = np.vstack(iou_list)
-
-        return iou_list, id_list
-
-    def atomic_iou_by_thr(self, path_pred=None, pred_dict=None, thr_increment=0.01, pred_pos=True):
-        with open(self.path_mcs_pairs, 'rb') as f:
-            mcs_pairs = pickle.load(f)
-        with open(self.path_mol_pair_spec_list, 'rb') as f:
-            mol_pair_spec_list = pickle.load(f)
-        if pred_dict is None:
-            with open(path_pred, 'rb') as f:
-                pred_dict = pickle.load(f)
-        
-        spec_to_smile = {}
-        
-        for smile1, smile2 in mol_pair_spec_list:
-            for spec1, spec2 in mol_pair_spec_list[(smile1, smile2)]:
-                spec_to_smile[spec1] = smile1
-                spec_to_smile[spec2] = smile2
-
-        iou_list = []
-        thr = np.arange(0, 1+thr_increment, thr_increment)
-
-        for smile1, spec1, spec2 in tqdm.tqdm(pred_dict):
-            mol = Chem.MolFromSmiles(smile1)
-            inchi = Chem.MolToInchi(mol)
-            #mol = Chem.MolFromInchi(inchi)
-        
-            smile2 = spec_to_smile[spec2]
-        
-            if (smile1, smile2) not in mcs_pairs and (smile2, smile1) not in mcs_pairs:
-                continue
-            elif (smile1, smile2) not in mcs_pairs:
-                smarts = mcs_pairs[(smile2, smile1)][0]
-            else:
-                smarts = mcs_pairs[(smile1, smile2)][0]
-
-            idx_list = self.get_mcs_idx(smile1, smarts)
-        
-            #smarts = Chem.MolFromSmarts(smarts)
-            #idx_list = mol.GetSubstructMatches(smarts)
+    def _iou_gt_k_eval(self, gt, pred, pred_k, ref_mol): 
+        num_gt_atom = np.sum(gt)
             
-            curr_pred = pred_dict[(smile1, spec1, spec2)]
+        pred_idx = np.argsort(pred)[::-1][:num_gt_atom]
+
+        intersection = np.sum(gt[pred_idx])
+        union = np.sum(gt) + num_gt_atom - intersection
         
-            curr_iou_list = []
-            for curr_idx in idx_list:
-                gt_vec = np.zeros(curr_pred.shape[0]).astype(bool)
-                gt_vec[list(curr_idx)] = True
-                if np.all(gt_vec):
-                    continue
 
-                if not pred_pos:
-                    gt_vec = ~gt_vec
-                    curr_pred = 1-curr_pred
-
-                pred_bin = curr_pred.reshape((-1, 1)) >= thr.reshape((1, -1))
-                
-                intersection = np.sum(pred_bin & (gt_vec.reshape((-1, 1))), axis=0)
-                union = np.sum(pred_bin | (gt_vec.reshape((-1, 1))), axis=0)
-
-                
-
-                curr_iou_list.append((intersection/union).reshape((1, -1)))
-
-            if len(curr_iou_list) == 0:
-                continue
-            curr_iou_list = np.vstack(curr_iou_list)
-            iou_list.append( np.mean(curr_iou_list, axis=0).reshape((1, -1)) )
-
-        iou_list = np.vstack(iou_list)
-
-        return thr, np.mean(iou_list, axis=0)
-
-    def num_conn_components(self, path_pred=None, pred_dict=None, thr_increment=0.01, pred_pos=True):
-        with open(self.path_mcs_pairs, 'rb') as f:
-            mcs_pairs = pickle.load(f)
-        with open(self.path_mol_pair_spec_list, 'rb') as f:
-            mol_pair_spec_list = pickle.load(f)
-        if pred_dict is None:
-            with open(path_pred, 'rb') as f:
-                pred_dict = pickle.load(f)
+        return intersection/union
         
-        spec_to_smile = {}
-        
-        for smile1, smile2 in mol_pair_spec_list:
-            for spec1, spec2 in mol_pair_spec_list[(smile1, smile2)]:
-                spec_to_smile[spec1] = smile1
-                spec_to_smile[spec2] = smile2
+    def iou_gt_k2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None):
+        result_dict = self.run_eval_multiprocess(num_workers, self._iou_gt_k_eval, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=True)
+        id_list = []
+        bce_list = []
 
-        conn_list = []
-        thr = np.arange(0, 1+thr_increment, thr_increment)
+        for smile1, spec1, spec2 in result_dict:
+            id_list.append((smile1, spec1, spec2))
+            curr_result = result_dict[(smile1, spec1, spec2)]
+            bce_list.append(np.max(curr_result))
 
-        for smile1, spec1, spec2 in tqdm.tqdm(pred_dict):
-            mol = Chem.MolFromSmiles(smile1)
-            inchi = Chem.MolToInchi(mol)
-            #mol = Chem.MolFromInchi(inchi)
-        
-            smile2 = spec_to_smile[spec2]
-        
-            if (smile1, smile2) not in mcs_pairs and (smile2, smile1) not in mcs_pairs:
-                continue
-            elif (smile1, smile2) not in mcs_pairs:
-                smarts = mcs_pairs[(smile2, smile1)][0]
-            else:
-                smarts = mcs_pairs[(smile1, smile2)][0]
+        return bce_list, id_list
 
-            idx_list = self.get_mcs_idx(smile1, smarts)
-        
-            #smarts = Chem.MolFromSmarts(smarts)
-            #idx_list = mol.GetSubstructMatches(smarts)
+    def _iou_pred_k_eval(self, gt, pred, pred_k, ref_mol, thr=None): 
+        if thr is None: 
+            num_pred_atom = np.argmax(pred_k) + 1
+        else:
+            num_pred_atom = np.sum(pred >= thr).astype(int)
             
-            curr_pred = pred_dict[(smile1, spec1, spec2)]
-        
-            curr_conn_list = []
-            for curr_idx in idx_list:
-                gt_vec = np.zeros(curr_pred.shape[0]).astype(bool)
-                gt_vec[list(curr_idx)] = True
-                if np.all(gt_vec):
-                    continue
+        pred_idx = np.argsort(pred)[::-1][:num_pred_atom]
 
-                if not pred_pos:
-                    gt_vec = ~gt_vec
-                    curr_pred = 1-curr_pred
-
-                pred_bin = curr_pred.reshape((-1, 1)) >= thr.reshape((1, -1))
-                
-                num_connected = []
-                for curr_pred_bin in pred_bin.T:
-                    frag_list = self.fragments_after_atom_removal(mol, np.where(~curr_pred_bin)[0])
-                    num_connected.append(len([ curr_frag for curr_frag in frag_list if len(curr_frag) > 1]))
-                    
-
-                curr_conn_list.append(np.array(num_connected).reshape((1, -1)))
-
-            if len(curr_conn_list) == 0:
-                continue
-            curr_conn_list = np.vstack(curr_conn_list)
-            conn_list.append( np.mean(curr_conn_list, axis=0).reshape((1, -1)) )
-
-        conn_list = np.vstack(conn_list)
-
-        return thr, np.mean(conn_list, axis=0)
-
-    def iou_largest_conn_component(self, path_pred=None, pred_dict=None, thr_increment=0.01, pred_pos=True):
-        with open(self.path_mcs_pairs, 'rb') as f:
-            mcs_pairs = pickle.load(f)
-        with open(self.path_mol_pair_spec_list, 'rb') as f:
-            mol_pair_spec_list = pickle.load(f)
-        if pred_dict is None:
-            with open(path_pred, 'rb') as f:
-                pred_dict = pickle.load(f)
-        
-        spec_to_smile = {}
-        
-        for smile1, smile2 in mol_pair_spec_list:
-            for spec1, spec2 in mol_pair_spec_list[(smile1, smile2)]:
-                spec_to_smile[spec1] = smile1
-                spec_to_smile[spec2] = smile2
-
-        iou_list = []
-        thr = np.arange(0, 1+thr_increment, thr_increment)
-
-        for smile1, spec1, spec2 in tqdm.tqdm(pred_dict):
-            mol = Chem.MolFromSmiles(smile1) 
-            inchi = Chem.MolToInchi(mol)
-            #mol = Chem.MolFromInchi(inchi)
-        
-            smile2 = spec_to_smile[spec2]
-        
-            if (smile1, smile2) not in mcs_pairs and (smile2, smile1) not in mcs_pairs:
-                continue
-            elif (smile1, smile2) not in mcs_pairs:
-                smarts = mcs_pairs[(smile2, smile1)][0]
-            else:
-                smarts = mcs_pairs[(smile1, smile2)][0]
-
-            idx_list = self.get_mcs_idx(smile1, smarts)
-        
-            #smarts = Chem.MolFromSmarts(smarts)
-            #idx_list = mol.GetSubstructMatches(smarts)
-            
-            curr_pred = pred_dict[(smile1, spec1, spec2)]
-        
-            curr_iou_list = []
-            for curr_idx in idx_list:
-                gt_vec = np.zeros(curr_pred.shape[0]).astype(bool)
-                gt_vec[list(curr_idx)] = True
-                if np.all(gt_vec):
-                    continue
-
-                if not pred_pos:
-                    gt_vec = ~gt_vec
-                    curr_pred = 1-curr_pred
-
-                pred_bin = curr_pred.reshape((-1, 1)) >= thr.reshape((1, -1))
-                
-                iou_align = []
-                for curr_pred_bin in pred_bin.T:
-                    frag_list = self.fragments_after_atom_removal(mol, np.where(~curr_pred_bin)[0])
-                    frag_list = sorted(frag_list, key=len, reverse=True)
-
-                    if len(frag_list) == 0:
-                        idx_largest = tuple()
-                    else:
-                        idx_largest = frag_list[0]
-
-                    pred_largest = np.zeros(mol.GetNumAtoms()).astype(bool)
-                    pred_largest[list(idx_largest)] = True
-
-                    intersect = np.sum(pred_largest & gt_vec)
-                    union = np.sum(pred_largest | gt_vec)
-
-                    iou_align.append(intersect/union)
-                    
-
-                curr_iou_list.append(np.array(iou_align).reshape((1, -1)))
-
-            if len(curr_iou_list) == 0:
-                continue
-            curr_iou_list = np.vstack(curr_iou_list)
-            iou_list.append( np.mean(curr_iou_list, axis=0).reshape((1, -1)) )
-
-        iou_list = np.vstack(iou_list)
-
-        return thr, np.mean(iou_list, axis=0)
-    """
-
-    #################################################################################################
-
-    """
-    def run_eval_multiprocess_by_k(self, num_workers, eval_fn, path_pred=None, pred_dict=None, pred_pos=True):
-        with open(self.path_mcs_pairs, 'rb') as f:
-            mcs_pairs = pickle.load(f)
-        with open(self.path_mol_pair_spec_list, 'rb') as f:
-            mol_pair_spec_list = pickle.load(f)
-
-        if pred_dict is None:
-            with open(path_pred, 'rb') as f:
-                pred_dict = pickle.load(f)
-        
-        spec_to_smile = {}
-        
-        for smile1, smile2 in mol_pair_spec_list:
-            for spec1, spec2 in mol_pair_spec_list[(smile1, smile2)]:
-                spec_to_smile[spec1] = smile1
-                spec_to_smile[spec2] = smile2
-
-        input_queue = mp.Queue()
-        output_queue = mp.Queue()
-        
-        for smile1, spec1, spec2 in tqdm.tqdm(pred_dict):
-            smile2 = spec_to_smile[spec2]
-            curr_pred = pred_dict[(smile1, spec1, spec2)]
-            
-            input_queue.put((smile1, smile2, spec1, spec2, curr_pred))
-
-        for i in range(num_workers):
-            input_queue.put(None)
-
-        result_dict = {}
-
-        workers = []
-        for i in range(num_workers):
-            p = mp.Process(target=self.worker_eval, args=(input_queue, output_queue, mcs_pairs, eval_fn, pred_pos))
-            p.start()
-            workers.append(p)
-
-        with tqdm.tqdm(total=len(pred_dict)) as pbar:
-            prog = 0
-            while prog < len(pred_dict):
-                smile1, spec1, spec2, curr_score_list = output_queue.get()
-                if curr_score_list is not None and len(curr_score_list) > 0:
-                    result_dict[(smile1, spec1, spec2)] = curr_score_list
-
-                prog += 1
-                pbar.update(1)
-
-        for p in workers:
-            p.join()
-
-        new_result_dict = {}
-        for smile1, spec1, spec2 in pred_dict:
-            if (smile1, spec1, spec2) in result_dict:
-                new_result_dict[(smile1, spec1, spec2)] = result_dict[(smile1, spec1, spec2)]
-
-        return new_result_dict
+        intersection = np.sum(gt[pred_idx])
+        union = np.sum(gt) + num_pred_atom - intersection
         
 
-    def worker_eval_by_k(self, input_queue, output_queue, mcs_pairs, eval_fn, pred_pos=True):
-        while True:
-            item = input_queue.get()
-            if item is None:
-                break
-
-            smile1, smile2, spec1, spec2, curr_pred = item
-
-            mol = Chem.MolFromSmiles(smile1)
-            #smile2 = spec_to_smile[spec2]
+        return intersection/union
         
-            if (smile1, smile2) not in mcs_pairs and (smile2, smile1) not in mcs_pairs:
-                output_queue.put((smile1, spec1, spec2, None))
-                continue
-            elif (smile1, smile2) not in mcs_pairs:
-                smarts = mcs_pairs[(smile2, smile1)][0]
-            else:
-                smarts = mcs_pairs[(smile1, smile2)][0]
+    def iou_pred_k2(self, num_workers, path_pred=None, pred_dict=None, path_pred_k=None, pred_dict_k=None, thr=None):
+        worker_fn = self.create_fn_by_thr(self._iou_pred_k_eval, thr)
+        result_dict = self.run_eval_multiprocess(num_workers, worker_fn, path_pred=path_pred, pred_dict=pred_dict, path_pred_k=path_pred_k, pred_dict_k=pred_dict_k, pred_pos=True)
+        id_list = []
+        bce_list = []
 
-            idx_list = self.get_mcs_idx(smile1, smarts)
+        for smile1, spec1, spec2 in result_dict:
+            id_list.append((smile1, spec1, spec2))
+            curr_result = result_dict[(smile1, spec1, spec2)]
+            bce_list.append(np.max(curr_result))
 
-            curr_score_list = []
-            for curr_idx in idx_list:
-                gt_vec = np.zeros(curr_pred.shape[0]).astype(bool)
-                gt_vec[list(curr_idx)] = True
-                if np.all(gt_vec):
-                    continue
-
-                if pred_pos:
-                    curr_score = eval_fn(gt_vec, curr_pred)
-                    #curr_bce = log_loss(gt_vec, curr_pred)
-                else:
-                    curr_score = eval_fn(~gt_vec, 1-curr_pred)
-                    #curr_bce = log_loss(~gt_vec, 1-curr_pred)
-
-                curr_score_list.append(curr_score)
-
-            output_queue.put((smile1, spec1, spec2, curr_score_list))
-
-    """
-
-    #################################################################################################
+        return bce_list, id_list
 
 
     def atomic_iou_by_k(self, path_pred=None, pred_dict=None, pred_pos=True, partition_k=False, exclude_mol_smaller_k=True, correct_iou_for_k=True):

@@ -7,6 +7,8 @@ import re
 from pathlib import Path
 from typing import IO, Optional, Union
 
+from rdkit import Chem
+
 import tqdm
 
 from torch.utils.data import DataLoader
@@ -105,12 +107,29 @@ class MCSDatasetModule:
         """
         Computes normalization constants to normalize each feature in the dataset
         """
+        train_smiles = set(self.splits['train'])
+
+        max_mcs_size = 0
+        
+        for smile1, smile2 in tqdm.tqdm(self.mcs_pairs):
+            if smile1 not in train_smiles or smile2 not in train_smiles:
+                continue
+
+            smarts = self.mcs_pairs[(smile1, smile2)][0]
+            if smarts is None:
+                continue
+
+            smarts = Chem.MolFromSmarts(smarts)
+            curr_size = smarts.GetNumAtoms()
+
+            if curr_size > max_mcs_size:
+                max_mcs_size = curr_size
+
         if self.subformula_path is None:
-            self.norm_stats = {'max_mz': 1000}
+            self.norm_stats = {'max_mz': 1000, 'max_mcs_size': max_mcs_size}
         else:
             formula_norms = {ele:1 for ele in self.element_list}
 
-            train_smiles = self.splits['train']
             train_formulas = np.unique(self.df[self.df.smiles.isin(train_smiles)].formula)
 
             for formula in train_formulas:
@@ -127,7 +146,7 @@ class MCSDatasetModule:
             for ele, count in zip(self.norm_config['elements'], self.norm_config['flare_counts']):
                 formula_flare_norms[ele] = count
  
-            self.norm_stats = {'flare_formula': formula_flare_norms, 'formula': formula_norms, 'max_mz': 1000}
+            self.norm_stats = {'flare_formula': formula_flare_norms, 'formula': formula_norms, 'max_mz': 1000, 'max_mcs_size': max_mcs_size}
     
     def create_datasets(
         self,
@@ -172,7 +191,10 @@ class MCSDatasetModule:
             
             curr_split_mcs = {(smile1, smile2):self.mcs_pairs[(smile1, smile2)]  for smile1, smile2 in self.mcs_pairs if (smile1 in split_entries) and (smile2 in split_entries) }
 
-            curr_data = MCSDataset(self.df, curr_split_mcs, self.smile_pair_spec_list, spec_features, mol_features, self.subformula_path, pair_both_directions=True, norm_stats=self.norm_stats, element_list=tuple(self.element_list))
+            if curr_split == 'test':
+                curr_data = MCSDataset(self.df, curr_split_mcs, self.smile_pair_spec_list, spec_features, mol_features, self.subformula_path, pair_both_directions=True, norm_stats=self.norm_stats, element_list=tuple(self.element_list), stratified_inchi_pair=False )
+            else:
+                curr_data = MCSDataset(self.df, curr_split_mcs, self.smile_pair_spec_list, spec_features, mol_features, self.subformula_path, pair_both_directions=True, norm_stats=self.norm_stats, element_list=tuple(self.element_list), stratified_inchi_pair=True)
 
             self.datasets[curr_split] = curr_data
 

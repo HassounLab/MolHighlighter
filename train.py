@@ -28,6 +28,12 @@ from src.utils.model_loader import ModelLoader
 from src.utils.loss import NodeLevelBCELoss
 from src.utils.loss import RCSMSELoss
 from src.utils.loss import MultiClassK
+from src.utils.loss import IOUArgmaxK
+from src.utils.loss import ExpectedIOUAtK
+from src.utils.loss import AccuracyArgmaxK
+from src.utils.loss import PerfectRank
+from src.utils.loss import EarthMoverK
+from src.utils.loss import NodeAP
 
 from src.trainer import Trainer
 
@@ -95,25 +101,35 @@ def main(params, args=None):
         flare_spec_features = SpectraFeature(name='spectra', mz_features=None, intensity_features=intens_features, formula_features=flare_formula_features, use_subformula_peaks=True, norm_stats=mcs_data_module.norm_stats)
 
     mcs_data_module.create_datasets(all_spec_features, mol_features, build_train=True, build_valid=True)
-       
+      
     train_loader = mcs_data_module.get_train_loader(params['num_samples_train'])
     valid_loader = mcs_data_module.get_valid_loader(params['num_samples_valid'])
 
+
     log(f_log, 'Finished dataset construction')
 
-    model_loader = ModelLoader(params, spec_features, mol_features, flare_spectra_feature = flare_spec_features, flare_molecule_feature=mol_features)
+    model_loader = ModelLoader(params, spec_features, mol_features, norm_stats=mcs_data_module.norm_stats, flare_spectra_feature = flare_spec_features, flare_molecule_feature=mol_features)
     model = model_loader.get_model(params['model_type'], params['spec_model_type'], params['mol_model_type'])
 
     log(f_log, 'finished model construction')
 
     loss_dict = {
-        'bce_loss': NodeLevelBCELoss(loss_weight=params['weight_bce']),
-        'ce_loss': MulitClassK(loss_weight=params['weight_ce_k']),
-        #'rcs_loss': RCSMSELoss(loss_weight=1.0, device=params['device'])
+        #'bce_loss': NodeLevelBCELoss(loss_weight=params['weight_bce']),
+        #'rcs_loss': RCSMSELoss(loss_weight=1.0, device=params['device']),
+        #'perfect_rank': PerfectRank(),
+        #'node_ap': NodeAP()
     }
 
-    trainer = Trainer(model, model_loader.model_dict, loss_dict, lr=params['lr'], lr_flare=params['lr_flare'], l2=params['l2'], max_epochs=params['max_epochs'], patience=params['patience'], result_path=result_path, log_f=f_log, stderr=old_stderr, device=params['device'])
+    if params['pred_k_atoms']:
+        loss_dict['ce_loss'] = MultiClassK(loss_weight=params['weight_ce_k'])
+        #loss_dict['earth_mover_loss'] = EarthMoverK(loss_weight=params['weight_ce_k'])
+        #loss_dict['IOU_argmax_k'] = IOUArgmaxK()
+        #loss_dict['expected_IOU_K'] = ExpectedIOUAtK()
+        loss_dict['acc_argmax_k'] = AccuracyArgmaxK()
+
+    trainer = Trainer(model, model_loader.model_dict, loss_dict, lr=params['lr'], lr_flare=params['lr_flare'], l2=params['l2'], max_epochs=params['max_epochs'], patience=params['patience'], result_path=result_path, log_f=f_log, stderr=old_stderr, device=params['device']) #, best_metric='IOU_argmax_k')
     trainer.setup_data(train_loader=train_loader, valid_loader=valid_loader)
+    trainer.load_model(params['checkpoint_path'])
     
     log(f_log, 'begining training')
     trainer.fit()

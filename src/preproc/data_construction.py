@@ -345,9 +345,9 @@ def calc_subformulas(train_mgf_path, valid_mgf_path, test_mgf_path, element_stat
         w.join()
 
 
-def parse_mgf(mgf_path, df, valid_smiles, allowed_adduct='[M+H]+', fold='train'):
+def parse_mgf(mgf_path, df, valid_smiles, allowed_adduct='[M+H]+', fold='train', title_field='TITLE'):
 
-    assert allowed_adduct == '[M+H]+'
+    assert (allowed_adduct == '[M+H]+') or (allowed_adduct is None)
     
     all_unique_smiles = []
     
@@ -363,8 +363,19 @@ def parse_mgf(mgf_path, df, valid_smiles, allowed_adduct='[M+H]+', fold='train')
             line = line.strip()
             if 'END IONS' == line:
 
-                if 'inchikey' not in curr_data:
-                    curr_data['inchikey'] = ""
+                if 'smiles' in curr_data:
+                    if 'inchikey' not in curr_data:
+                        curr_data['inchikey'] = ""
+                    if 'formula' not in curr_data:
+                        curr_data['formula'] = ""
+                    if 'precursor_formula' not in curr_data:
+                        curr_data['precursor_formula'] = ""
+                    if 'parent_mass' not in curr_data:
+                        curr_data['parent_mass'] = 0.0
+                if 'adduct' not in curr_data:
+                    curr_data['adduct'] = '[M+?]?'
+
+                
 
                 if 'collision_energy' in curr_data and 'instrument_type' in curr_data:
                     curr_data['simulation_challenge'] = True
@@ -394,6 +405,7 @@ def parse_mgf(mgf_path, df, valid_smiles, allowed_adduct='[M+H]+', fold='train')
 
                 if is_valid:
                     if len(curr_data) != len(df):
+                        print([k for k in df if k not in curr_data])
                         print(curr_data)
                         break
                     for key in curr_data:
@@ -405,8 +417,8 @@ def parse_mgf(mgf_path, df, valid_smiles, allowed_adduct='[M+H]+', fold='train')
                 mz_list = []
                 intens_list = []
 
-            elif re.search('^TITLE=.*$', line) is not None:
-                curr_spec_id = re.split('^TITLE=(.*)$', line)[1]
+            elif re.search(f'^{title_field}=.*$', line) is not None:
+                curr_spec_id = re.split(f'^{title_field}=(.*)$', line)[1]
                 curr_data['identifier'] = curr_spec_id
             elif re.search('^SMILES=.*$', line) is not None:
                 curr_smiles = re.split('^SMILES=(.*)$', line)[1]

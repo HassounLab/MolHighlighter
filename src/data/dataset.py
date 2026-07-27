@@ -5,6 +5,7 @@ from typing import Optional, Union
 
 from torch.utils.data import Dataset
 from rdkit import Chem
+from rdkit.Chem.inchi import MolToInchiKey
 import dgllife.utils as chemutils
 import numpy as np
 import pandas as pd
@@ -219,13 +220,19 @@ class MCSDataset(Dataset):
         pair_both_directions: bool = False,
         norm_stats: Optional[dict] = None,
         element_list: tuple[str, ...] = ('H', 'C', 'O', 'N', 'P', 'S', 'Cl', 'F', 'Br', 'I', 'B', 'As', 'Si', 'Se'),
+        stratified_inchi_pair: bool = False
     ) -> None:
         super(MCSDataset, self).__init__()
+
+        self.stratified_inchi_pair = stratified_inchi_pair
 
         self.element_list = list(element_list)
         self.spectra_feature = spectra_feature
         self.molecule_feature = molecule_feature
 
+        self.inchi_pairs = set([])
+        self.inchi_pair_to_spec = {}
+        
         self.spec_pair_ids = []
         self.smile_to_mol = {}
         self.smile_pair_mcs = {} 
@@ -233,6 +240,8 @@ class MCSDataset(Dataset):
 
         self.spec_data = {}
         self.mol_data = {}
+
+        self.mol_cache = {}
 
         self.norm_stats = norm_stats
 
@@ -272,11 +281,12 @@ class MCSDataset(Dataset):
                 
         all_smiles = set(all_smiles)
 
+        smile_to_inchi = {}
         for smile in all_smiles:
             mol = Chem.MolFromSmiles(smile)
             self.smile_to_mol[smile] = mol
+            smile_to_inchi[smile] = MolToInchiKey(mol).split('-')[0]
 
-        
         unique_spec = []
         for smile1, smile2 in split_mcs:
             if split_mcs[(smile1, smile2)][0] is None:
@@ -290,6 +300,12 @@ class MCSDataset(Dataset):
             idx_list = self.get_mcs_idx(smile1, smarts)
             if len(idx_list) == 0:
                 continue
+
+            inchi1 = smile_to_inchi[smile1]
+            inchi2 = smile_to_inchi[smile2]
+
+            if (inchi1, inchi2) not in self.inchi_pairs and (inchi2, inchi1) not in self.inchi_pairs:
+                self.inchi_pairs = self.inchi_pairs | set([(inchi1, inchi2)])
             
             if pair_both_directions:
                 idx_list_rev = self.get_mcs_idx(smile2, smarts)
@@ -299,14 +315,33 @@ class MCSDataset(Dataset):
                 self.smile_pair_mcs[(smile2, smile1)] = idx_list_rev
                 
             else:
+                if stratified_inchi_pair:
+                    raise Exception('Not Supported')
                 self.smile_pair_mcs[(smile1, smile2)] = idx_list
+
+
+
 
             for spec1, spec2 in smile_pair_spec_list[(smile1, smile2)]:
                 self.spec_pair_ids.append((spec1, spec2))
                 unique_spec.append(spec1)
                 unique_spec.append(spec2)
 
+                # Track spectra pairs keyed by inchikey pair so a genuine
+                # co-occurring pair can be sampled later. Store under whichever
+                # orientation of the inchikey pair already exists, flipping the
+                # spectra pair to stay aligned with that canonical key.
+                if (inchi1, inchi2) in self.inchi_pair_to_spec:
+                    self.inchi_pair_to_spec[(inchi1, inchi2)].append((spec1, spec2))
+                elif (inchi2, inchi1) in self.inchi_pair_to_spec:
+                    self.inchi_pair_to_spec[(inchi2, inchi1)].append((spec2, spec1))
+                else:
+                    self.inchi_pair_to_spec[(inchi1, inchi2)] = [(spec1, spec2)]
+
+        self.inchi_pairs = list([inchi_pair for inchi_pair in self.inchi_pairs if len(self.inchi_pair_to_spec.get(inchi_pair, [])) > 0])
+
         unique_spec = list(set(unique_spec))
+
 
         curr_df = df[df.identifier.isin(unique_spec)]
         for i,row in tqdm.tqdm(curr_df.iterrows(), total=len(curr_df)):
@@ -370,10 +405,16 @@ class MCSDataset(Dataset):
         int
             number of spectra pairs in dataset, dataset contains flipped direction when specified
         """
-        if self.pair_both_directions:
-            return len(self.spec_pair_ids)*2
+        if self.stratified_inchi_pair:
+            if self.pair_both_directions:
+                return len(self.inchi_pairs)*2
+            else:
+                return len(self.inchi_pairs)
         else:
-            return len(self.spec_pair_ids)
+            if self.pair_both_directions:
+                return len(self.spec_pair_ids)*2
+            else:
+                return len(self.spec_pair_ids)
 
     def __getitem__(self, idx: int) -> dict:
         """
@@ -395,20 +436,39 @@ class MCSDataset(Dataset):
             features and ``SpectraFeature.SPEC_ID``.
         """
 
-        if self.pair_both_directions and idx >= len(self.spec_pair_ids):
-            pair_i = idx - len(self.spec_pair_ids)
-            flip_order = True
-        else:
-            pair_i = idx
-            flip_order = False
+        if self.stratified_inchi_pair:
+            if self.pair_both_directions and idx >= len(self.inchi_pairs):
+                pair_i = idx - len(self.inchi_pairs)
+                flip_order = True
+            else:
+                pair_i = idx
+                flip_order = False
 
-        if flip_order:
-            spec_ref_id = self.spec_pair_ids[pair_i][1]
-            spec_query_id = self.spec_pair_ids[pair_i][0]
+            inchi_pair = self.inchi_pairs[pair_i]
+            spec_pairs = self.inchi_pair_to_spec[inchi_pair]
+            spec_a, spec_b = spec_pairs[np.random.randint(len(spec_pairs))]
+
+            if flip_order:
+                spec_ref_id = spec_b
+                spec_query_id = spec_a
+            else:
+                spec_ref_id = spec_a
+                spec_query_id = spec_b
 
         else:
-            spec_ref_id = self.spec_pair_ids[pair_i][0]
-            spec_query_id = self.spec_pair_ids[pair_i][1]
+            if self.pair_both_directions and idx >= len(self.spec_pair_ids):
+                pair_i = idx - len(self.spec_pair_ids)
+                flip_order = True
+            else:
+                pair_i = idx
+                flip_order = False
+
+            if flip_order:
+                spec_ref_id = self.spec_pair_ids[pair_i][1]
+                spec_query_id = self.spec_pair_ids[pair_i][0]
+            else:
+                spec_ref_id = self.spec_pair_ids[pair_i][0]
+                spec_query_id = self.spec_pair_ids[pair_i][1]
 
         smile_ref = self.spec_to_smile[spec_ref_id]
         smile_query = self.spec_to_smile[spec_query_id]
@@ -424,6 +484,18 @@ class MCSDataset(Dataset):
 
         for name, feat in self.molecule_feature.get_entry(smile_ref, self.smile_to_mol[smile_ref], self.mol_data[smile_ref][self.molecule_feature.name]):
             returns[MCSFeature.REFERENCE][name] = feat
+
+        """
+        if smile_ref not in self.mol_cache:
+            self.mol_cache[smile_ref] = {}
+
+            for name, feat in self.molecule_feature.get_entry(smile_ref, self.smile_to_mol[smile_ref], self.mol_data[smile_ref][self.molecule_feature.name]):
+                self.mol_cache[smile_ref][name] = feat 
+                returns[MCSFeature.REFERENCE][name] = feat
+        else:
+            for name in self.mol_cache[smile_ref]:
+                returns[MCSFeature.REFERENCE][name] = self.mol_cache[smile_ref][name]
+        """
 
         dgl_mol = returns[MCSFeature.REFERENCE][MoleculeFeature.MOL_KEY]
         dgl_mol.ndata['label'] = torch.zeros(dgl_mol.num_nodes(), 1, dtype=torch.float)

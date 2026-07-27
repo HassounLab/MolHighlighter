@@ -1,5 +1,5 @@
 run_name:  'remove_me' 
-device: 'cuda:0'
+device: 'cuda:2'
 batch_size: 64
 num_workers: 10
 dropout: 0.1
@@ -35,8 +35,10 @@ graph_proj_node_dim: 256 # for flare aggreate when we need to project the new fe
 # Prediction head
 use_graph_feat: True
 mlp_dims: [32, 32, 32, 32, 32]
-pred_k_atoms: False
-mlp_k_dims: [32]
+pred_k_atoms: True
+mlp_k_dims: [64]
+use_k: False
+freeze_enc: False
 
 # loss
 weight_bce: 1.0
@@ -53,8 +55,8 @@ patience: 10
 # Preprocessing parameters
 precursor_intensity: 1.1
 add_precursor_peak: True
-num_samples_train: 500_000
-num_samples_valid: 50_000
+num_samples_train: null # 500_000
+num_samples_valid: null # 50_000
 
 dataset_name: 'ms2deepscore' # 'msgym', 'ms2deepscore'
 
@@ -76,4 +78,4 @@ flare_pair_scores: 'ori_results/pretrained_reps/ms2deepscore_peak_atom_scores.pk
 flare_ckpt_path: 'ori_results/pretrained_reps/flare_ms2deepscore.ckpt'  
 
 seed: 0
-checkpoint_path: null # 'ori_results/ms2deepscore_transformer_hparams/ms2deepscore_transformer_dropout=0.1_gnn_channels=64_64_64_64_64_graph_proj_dim=256_lr=0.0001_mlp_dims=32_32_32_32_32_l2=1e-05_spec_form_dims=256_256_spec_transformer_nlayers=1_spec_dmodel=256_spec_nh.../best_model.pt' # ori_results/ms2deepscrore_transformer_final_finetune_lr=1e-3/best_model.pt  # ori_results/ms2deepscrore_transformer_final_freeze/best_model.pt # 'ori_results/ms2deepscore_dreams_hparams/ms2deepscore_dreams_dropout=0.1_gnn_channels=32_32_32_32_32_graph_proj_dim=128_lr=0.001_mlp_dims=32_32_l2=0.0/best_model.pt'   # "results/ms2deepscrore_transformer_final_freeze/best_model.pt" 
+checkpoint_path:  null # 'results/transformer_finetune_graph_lr=1e-3/best_model.pt' # 'ori_results/ms2deepscore_transformer_hparams/ms2deepscore_transformer_dropout=0.1_gnn_channels=64_64_64_64_64_graph_proj_dim=256_lr=0.0001_mlp_dims=32_32_32_32_32_l2=1e-05_spec_form_dims=256_256_spec_transformer_nlayers=1_spec_dmodel=256_spec_nh.../best_model.pt' # ori_results/ms2deepscrore_transformer_final_finetune_lr=1e-3/best_model.pt  # ori_results/ms2deepscrore_transformer_final_freeze/best_model.pt # 'ori_results/ms2deepscore_dreams_hparams/ms2deepscore_dreams_dropout=0.1_gnn_channels=32_32_32_32_32_graph_proj_dim=128_lr=0.001_mlp_dims=32_32_l2=0.0/best_model.pt'   # "results/ms2deepscrore_transformer_final_freeze/best_model.pt" 

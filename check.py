@@ -58,7 +58,7 @@ for file_path in invalid_path:
     os.system(f'rm -R {file_path}')
 """
 
-lowest_loss = 99999
+lowest_loss = 999999
 lowest_epoch = None
 best_path = None
 num_finished = 0
@@ -74,7 +74,7 @@ num_finished = 0
 #for file_path in glob.glob('results/random_shuffle_formula_transformer_*'):
 #for file_path in glob.glob('results/ms2deepscore_dreams_dropout=*'):
 #for file_path in glob.glob('results/ms2deepscore_transformer_freeze_dropout=*'):
-for file_path in glob.glob('ori_results/ms2deepscore_transformer_finetune_dropout=*'):
+for file_path in glob.glob('results/optuna_k_*'):
     if '_test' in file_path:
         continue
     log_path = os.path.join(file_path, 'logs.csv')
@@ -82,13 +82,14 @@ for file_path in glob.glob('ori_results/ms2deepscore_transformer_finetune_dropou
         continue
     df = pd.read_csv(log_path)
     loss = df.valid_loss.min()
+    epoch = df.valid_loss.argmin()
 
     if loss < lowest_loss:
         lowest_loss = loss
         best_path = file_path
-        lowest_epoch = df.valid_loss.argmin()
+        lowest_epoch = epoch
 
-    print(file_path, loss)
+    print(file_path, loss, epoch)
     num_finished += 1
 
 print('epoch:', lowest_epoch)

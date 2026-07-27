@@ -12,7 +12,6 @@ with open('config.yaml') as f:
 config_array = {
     'dropout': [0.05, 0.1, 0.15, 0.2, 0.25, 0.3],
     'gnn_channels': [[dim]*n_layer for n_layer in [1,2,3,4,5] for dim in [32, 64, 128, 256, 512, 1024]],
-    #'graph_proj_dim': [16, 32, 64, 128, 256, 512, 1024],
     'graph_proj_node_dim': [16, 32, 64, 128, 256, 512, 1024],
     'lr': [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6],
     'lr_flare': [1.0e-2, 1.0e-3, 1.0e-4, 1.0e-5, 1.0e-6],
