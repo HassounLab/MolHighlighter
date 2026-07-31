@@ -907,8 +907,8 @@ class Evaluation:
     """
 
 
-    def _metric_largest_conn_component_by_k_eval(self, gt, pred, ref_mol, max_k, successive_frag_list, **kwargs): 
-        metric_results = [{'data': [], 'curr_k': [], 'curr_mcs': []} for i in range(len(self.metrics))]
+    def _metric_largest_conn_component_by_k_eval(self, gt, pred, pred_k, ref_mol, max_k, successive_frag_list, pair_smile2=None, **kwargs):
+        metric_results = [{'data': [], 'curr_k': [], 'curr_mcs': [], 'smile2': pair_smile2} for i in range(len(self.metrics))]
 
         curr_mcs_size = np.sum(gt)
         curr_k = ref_mol.GetNumAtoms()
@@ -937,6 +937,7 @@ class Evaluation:
         for metric_i in range(len(self.metrics)):
             metric_results[metric_i]['curr_k'] = curr_k
             metric_results[metric_i]['curr_mcs'] = curr_mcs_size
+            metric_results[metric_i]['smile2'] = pair_smile2
 
         return metric_results
 
@@ -950,7 +951,7 @@ class Evaluation:
 
         return {'max_k': max_k}
         
-    def _metric_largest_conn_component_by_k_pair_init_fn(self, smile1, smile2, spec1, spec2, idx_list, curr_pred, max_k, use_LCC=True, **kwargs):
+    def _metric_largest_conn_component_by_k_pair_init_fn(self, smile1, smile2, spec1, spec2, idx_list, curr_pred, curr_pred_k, max_k, use_LCC=True, **kwargs):
         
         mol = Chem.MolFromSmiles(smile1)
         curr_k = mol.GetNumAtoms()
@@ -984,7 +985,7 @@ class Evaluation:
                 top_pred_idx.append(pred_i)
                 successive_frag_list.append([tuple(top_pred_idx)])
 
-        return {'successive_frag_list': successive_frag_list}
+        return {'successive_frag_list': successive_frag_list, 'pair_smile2': smile2}
         
                 
 
@@ -998,8 +999,9 @@ class Evaluation:
 
         for smile1, spec1, spec2 in result_dict:
             curr_result = result_dict[(smile1, spec1, spec2)] # alignment, metric, data
-            curr_k = curr_result[0][0]['curr_k']               
+            curr_k = curr_result[0][0]['curr_k']
             curr_mcs_size = curr_result[0][0]['curr_mcs']
+            smile2 = curr_result[0][0]['smile2']
             for align_res in curr_result:
                 for metric, metric_res in zip(self.metrics, align_res):
                     for entry in metric_res['data']:
@@ -1007,7 +1009,7 @@ class Evaluation:
                     metric.increment_next_alignment()
 
             for metric in self.metrics:
-                metric.aggregate_align_scores(curr_k, curr_mcs_size)
+                metric.aggregate_align_scores(curr_k, curr_mcs_size, pair_key=(smile1, smile2))
                 metric.update_num_included(curr_k, curr_mcs_size)
 
         metric_dict = {}
@@ -1114,7 +1116,7 @@ class Evaluation:
                 continue
 
             for curr_metric in metrics:
-                curr_metric.aggregate_align_scores(curr_k, curr_mcs_size)
+                curr_metric.aggregate_align_scores(curr_k, curr_mcs_size, pair_key=(smile1, smile2))
 
             for curr_metric in metrics:
                 curr_metric.update_num_included(curr_k, curr_mcs_size)
@@ -1223,6 +1225,10 @@ class EvalMetricLargestCCByK:
         self.sample_included = []
         self.ref_mol_size = []
 
+        # stratification: each sample (smile1, spec1, spec2) belongs to an ordered smile pair
+        # (smile1, smile2); the dataset metric is the average over pairs of the per pair average
+        self.pair_list = []
+
 
     def setup(self, max_k):
         self.max_k = max_k
@@ -1246,7 +1252,11 @@ class EvalMetricLargestCCByK:
             # normally union = A + B - A^B, but if GT is B and k < B, than what we want really is union = A+k - A^B = A + (B-(B-k) - A^B = (A + B - A^B) - (B-k)
             union -= np.sum(gt_vec) - k
 
-        metric = intersect/union
+        if union == 0:
+            metric = 0
+        else:
+            metric = intersect/union
+
         if save_metric:
             self.curr_align_scores.append(metric)
 
@@ -1259,7 +1269,10 @@ class EvalMetricLargestCCByK:
         self.align_scores_list.append(np.array(self.curr_align_scores).reshape((1, -1)))
         self.curr_align_scores = []
 
-    def aggregate_align_scores(self, num_atoms, mcs_size):
+    def aggregate_align_scores(self, num_atoms, mcs_size, pair_key=None):
+        # pair_key: ordered smile pair (smile1, smile2) this sample belongs to, used to stratify
+        # the dataset level aggregation. If None the sample forms its own group, which reduces
+        # to the unstratified average over samples.
         align_scores = self.align_scores_list
         align_scores = np.vstack(align_scores)
 
@@ -1286,26 +1299,95 @@ class EvalMetricLargestCCByK:
         self.ref_mol_size.append(num_atoms)
         self.sample_included.append(curr_sample_included)
 
+        if pair_key is None:
+            pair_key = ('__ungrouped__', len(self.pair_list))
+        self.pair_list.append(pair_key)
+
     def update_num_included(self, num_atoms, mcs_size):
         if self.partition_k:
             self.num_included[mcs_size-1] += 1
         else:
             self.num_included[:num_atoms] += 1
 
-    def aggregate_dataset(self):
-        metric_list = np.vstack(self.metric_list)
+    def sample_masks(self):
+        # avg_mask: k bins a sample is averaged over
+        # report_mask: k bins a sample is counted at in num_included
+        # the two differ when scores are extrapolated past the molecule size: the extrapolated
+        # bins are still averaged, but they are not counted as cases
+        sample_included = np.vstack(self.sample_included)
+        ref_mol_size = np.array(self.ref_mol_size)
 
-        if (self.partition_k == False) and (self.exclude_mol_smaller_k == False):
-            res = np.mean(metric_list, axis=0)
-
+        if self.partition_k:
+            # sample_included marks the single k bin (mcs_size-1) the sample is partitioned into
+            avg_mask = sample_included.copy()
+            report_mask = sample_included.copy()
+        elif self.exclude_mol_smaller_k:
+            avg_mask = np.arange(self.max_k).reshape((1, -1)) < ref_mol_size.reshape((-1, 1))
+            report_mask = avg_mask.copy()
         else:
-            res = np.sum(metric_list, axis=0)
-            res[self.num_included > 0] = res[self.num_included > 0]/self.num_included[self.num_included > 0]
+            # sample_included marks the extrapolated tail [num_atoms:]
+            avg_mask = np.ones_like(sample_included)
+            report_mask = ~sample_included
 
-        return res, self.num_included.copy()
+        return avg_mask, report_mask
+
+    def aggregate_dataset(self):
+        # stratified by ordered smile pair: average the samples within each pair, then average
+        # the per pair averages. num_included counts pairs (not samples) per k bin, and excludes
+        # extrapolated bins even though those are still part of the average
+        pair_means, pair_avg_included, pair_report_included = self.aggregate_pairs()
+
+        num_avg = np.sum(pair_avg_included, axis=0)
+        res = np.sum(pair_means, axis=0)
+        res[num_avg > 0] = res[num_avg > 0]/num_avg[num_avg > 0]
+
+        num_included = np.sum(pair_report_included, axis=0)
+        self.num_included_pairs = num_included
+
+        return res, num_included
+
+    def pair_rows(self):
+        # rows of metric_list grouped by ordered smile pair, in first seen order
+        pair_rows = {}
+        for row_i, pair_key in enumerate(self.pair_list):
+            pair_rows.setdefault(pair_key, []).append(row_i)
+
+        self.pair_keys = list(pair_rows.keys())
+
+        return pair_rows
+
+    def aggregate_pairs(self):
+        # per ordered smile pair average at each k, which k bins each pair is averaged over, and
+        # which k bins each pair is counted at
+        metric_list = np.vstack(self.metric_list)
+        avg_mask, report_mask = self.sample_masks()
+
+        pair_rows = self.pair_rows()
+
+        pair_means = []
+        pair_avg_included = []
+        pair_report_included = []
+
+        for pair_key in self.pair_keys:
+            rows = pair_rows[pair_key]
+            curr_mask = avg_mask[rows]
+            curr_count = np.sum(curr_mask, axis=0)
+            curr_sum = np.sum(metric_list[rows]*curr_mask, axis=0)
+
+            curr_mean = np.zeros(self.max_k)
+            curr_mean[curr_count > 0] = curr_sum[curr_count > 0]/curr_count[curr_count > 0]
+
+            pair_means.append(curr_mean.reshape((1, -1)))
+            pair_avg_included.append((curr_count > 0).reshape((1, -1)))
+            pair_report_included.append(np.any(report_mask[rows], axis=0).reshape((1, -1)))
+
+        return np.vstack(pair_means), np.vstack(pair_avg_included), np.vstack(pair_report_included)
 
     def aggregate_by_k_over_mcs(self):
-        # return metric for each data point and get k/mcs for each data point
+        # return metric for each ordered smile pair, averaged over the samples of that pair, and
+        # get k/ref_mol_size for each pair (with partition_k the sample sits in the bin k=mcs_size).
+        # mcs and the reference molecule are fixed by the smile pair, so this ratio is the same for
+        # every sample of a pair
 
         if not self.partition_k:
             raise Exception('partition_k must be True')
@@ -1317,6 +1399,12 @@ class EvalMetricLargestCCByK:
         k_idx = np.where(sample_included)[1]
         mcs = np.array(self.mcs_list)
         scores = metric_list[np.arange(len(metric_list)), k_idx]
+        k_over_mol_size = mcs/ref_mol_size
 
-        return scores, mcs/ref_mol_size
+        pair_rows = self.pair_rows()
+
+        pair_scores = np.array([np.mean(scores[rows]) for rows in pair_rows.values()])
+        pair_k_over_mol_size = np.array([k_over_mol_size[rows[0]] for rows in pair_rows.values()])
+
+        return pair_scores, pair_k_over_mol_size
     
