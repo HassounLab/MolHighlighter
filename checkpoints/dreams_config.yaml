@@ -1,0 +1,66 @@
+add_precursor_peak: true
+batch_size: 64
+checkpoint_path: null
+dataset_name: ms2deepscore
+device: cuda:3
+dreams_ckpt_path: ori_results/pretrained_reps/dreams.ckpt
+dreams_emb_path: ori_results/pretrained_reps/ms2deepscore_dreams_emb.pkl
+dreams_form_dims:
+- 64
+- 64
+- 64
+dropout: 0.06997938834207798
+finetune_flare: false
+flare_ckpt_path: ori_results/pretrained_reps/flare_ms2deepscore.ckpt
+flare_norm_config_path: data/ms2deepscore/norm_config.yaml
+flare_pair_scores: ori_results/pretrained_reps/ms2deepscore_peak_atom_scores.pkl
+gnn_channels:
+- 128
+- 128
+- 128
+- 128
+- 128
+graph_proj_dim: 256
+graph_proj_node_dim: 256
+l2: 0.0
+lr: 0.00017917660636679813
+lr_flare: 1.971641309668234e-05
+max_epochs: 100
+mcs_pairs_path: data/ms2deepscore/splits/ms2deepscore_sampling/mcs_pairs.pkl
+mlp_dims:
+- 512
+- 512
+- 512
+mlp_k_dims:
+- 128
+model_type: mcs
+mol_model_type: gcn
+num_samples_train: null
+num_samples_valid: null
+num_workers: 10
+patience: 10
+precursor_intensity: 1.1
+pred_k_atoms: true
+run_name: best_dreams_k_optuna_strata
+seed: 0
+spec_dmodel: 256
+spec_form_dims:
+- 1024
+- 1024
+- 1024
+spec_model_type: freeze_dreams
+spec_nhead: 4
+spec_pairs_path: data/ms2deepscore/splits/ms2deepscore_sampling/mol_pair_spec_list.pkl
+spec_transformer_ff: 2048
+spec_transformer_nlayers: 3
+spec_tsv_path: data/ms2deepscore/data.tsv
+split_path: data/ms2deepscore/splits/ms2deepscore_sampling/splits.pkl
+subformula_path: data/ms2deepscore/subformulae_default
+test_dreams_emb_path: data/gnps_study/ms2deepscore_dreams_emb.pkl
+test_pairs_path: data/gnps_study/path_pairs.pkl
+test_tsv_path: null
+use_graph_feat: true
+use_k: false
+use_spec_cross_attn: false
+weight_bce: 1.0
+weight_ce_k: 0.00016920990835682913
