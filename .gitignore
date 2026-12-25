@@ -13,3 +13,9 @@ __pycache__
 *.ckpt
 /ori_data
 /ori_results
+# Generated experiment caches, tables, and figures
+/experiments/**/cache/
+/experiments/**/figures/
+/experiments/**/.mplconfig/
+gmon.out
+*.sqlite
